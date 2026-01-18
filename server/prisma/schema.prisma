@@ -1,0 +1,226 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// 0. User & Auth
+// -----------------------------------------------------------------------------
+
+model User {
+  id             String    @id @default(uuid())
+  email          String    @unique
+  username       String    @unique
+  passwordHash   String
+  name           String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  wallets        Wallet[]
+  ledgerMemberships LedgerMember[]
+  
+  // Audits
+  actions        AuditLog[]
+
+  @@map("users")
+}
+
+// -----------------------------------------------------------------------------
+// 1. Personal Finance (Source of Truth)
+// -----------------------------------------------------------------------------
+
+enum WalletType {
+  CASH
+  BANK
+  UPI
+}
+
+model Wallet {
+  id          String     @id @default(uuid())
+  userId      String
+  user        User       @relation(fields: [userId], references: [id])
+  name        String
+  type        WalletType
+  currency    String     @default("INR")
+  balance     Decimal    @default(0.00) @db.Decimal(15, 2)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  transactions WalletTransaction[]
+
+  @@map("wallets")
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+  TRANSFER_OUT
+  TRANSFER_IN
+}
+
+model WalletTransaction {
+  id          String          @id @default(uuid())
+  walletId    String
+  wallet      Wallet          @relation(fields: [walletId], references: [id])
+  type        TransactionType
+  amount      Decimal         @db.Decimal(15, 2)
+  category    String?
+  description String?
+  date        DateTime        @default(now())
+  
+  // Link to shared expense if applicable (optional)
+  sharedExpenseId String? // Loose coupling for now to avoid cycles
+
+  createdAt   DateTime        @default(now())
+  deletedAt   DateTime?
+  // No update - transactions are immutable in logic, reversals used for corrections
+
+  @@map("wallet_transactions")
+}
+
+// -----------------------------------------------------------------------------
+// 2. Shared Ledgers (Groups)
+// -----------------------------------------------------------------------------
+
+enum LedgerType {
+  FLAT
+  TRIP
+  EVENT
+  CUSTOM
+}
+
+enum LedgerStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+model GroupLedger {
+  id          String       @id @default(uuid())
+  name        String
+  type        LedgerType
+  status      LedgerStatus @default(ACTIVE)
+  currency    String       @default("INR")
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  members     LedgerMember[]
+  expenses    SharedExpense[]
+  settlements Settlement[]
+
+  @@map("group_ledgers")
+}
+
+enum MemberRole {
+  ADMIN
+  MEMBER
+}
+
+model LedgerMember {
+  id          String      @id @default(uuid())
+  ledgerId    String
+  ledger      GroupLedger @relation(fields: [ledgerId], references: [id])
+  userId      String
+  user        User        @relation(fields: [userId], references: [id])
+  role        MemberRole  @default(MEMBER)
+  joinedAt    DateTime    @default(now())
+
+  // Relations for splits and settlements
+  paidExpenses SharedExpense[] @relation("Payer")
+  expenseSplits ExpenseSplit[]
+  
+  settlementsPaid Settlement[] @relation("SettlementPayer")
+  settlementsReceived Settlement[] @relation("SettlementReceiver")
+
+  @@unique([ledgerId, userId])
+  @@map("ledger_members")
+}
+
+// -----------------------------------------------------------------------------
+// 3. Shared Expenses & Settlements
+// -----------------------------------------------------------------------------
+
+model SharedExpense {
+  id          String        @id @default(uuid())
+  ledgerId    String
+  ledger      GroupLedger   @relation(fields: [ledgerId], references: [id])
+  payerId     String
+  payer       LedgerMember  @relation("Payer", fields: [payerId], references: [id])
+  
+  amount      Decimal       @db.Decimal(15, 2)
+  description String
+  category    String?
+  date        DateTime      @default(now())
+  attachment  String?       // URL to bill image
+  
+  createdById String        // ID of user who created this entry
+  deletedAt   DateTime?
+
+  splits      ExpenseSplit[]
+
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@map("shared_expenses")
+}
+
+model ExpenseSplit {
+  id          String        @id @default(uuid())
+  expenseId   String
+  expense     SharedExpense @relation(fields: [expenseId], references: [id])
+  memberId    String
+  member      LedgerMember  @relation(fields: [memberId], references: [id])
+  
+  amountOwed  Decimal       @db.Decimal(15, 2) // The amount this person owes for this expense
+
+  @@map("expense_splits")
+}
+
+enum SettlementStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Settlement {
+  id          String           @id @default(uuid())
+  ledgerId    String
+  ledger      GroupLedger      @relation(fields: [ledgerId], references: [id])
+  
+  payerId     String
+  payer       LedgerMember     @relation("SettlementPayer", fields: [payerId], references: [id])
+  
+  payeeId     String
+  payee       LedgerMember     @relation("SettlementReceiver", fields: [payeeId], references: [id])
+
+  amount      Decimal          @db.Decimal(15, 2)
+  status      SettlementStatus @default(PENDING)
+  
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@map("settlements")
+}
+
+// -----------------------------------------------------------------------------
+// 4. System / Audit
+// -----------------------------------------------------------------------------
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+  action      String   // e.g. "CREATE_TRANSACTION", "APPROVE_SETTLEMENT"
+  resourceId  String?
+  details     Json?
+  ipAddress   String?
+  timestamp   DateTime @default(now())
+
+  @@map("audit_logs")
+}
