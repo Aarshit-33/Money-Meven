@@ -35,3 +35,8 @@ yarn-error.log*
 # OS
 .DS_Store
 Thumbs.db
+
+# Local notes, kept only on this computer
+server/pg_pass.txt
+server/debug_log_2.txt
+server/error.txt
