@@ -1,0 +1,16 @@
+{
+  "name": "money-maven",
+  "private": true,
+  "scripts": {
+    "setup": "npm install && npm --prefix server install && npm --prefix server run db:generate && npm --prefix client install",
+    "predev": "node scripts/start-db.mjs && npm --prefix server run db:migrate",
+    "dev": "concurrently --kill-others --names server,app --prefix-colors blue,green \"npm:dev:server\" \"npm:dev:app\"",
+    "dev:server": "npm --prefix server run start:dev",
+    "dev:app": "npm --prefix client run dev -- --strictPort",
+    "db:stop": "npm --prefix server run db:stop",
+    "test": "npm --prefix server test && npm --prefix server run test:e2e"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}

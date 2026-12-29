@@ -1,0 +1,97 @@
+# Money Maven
+
+Track personal wallets and split shared bills with friends, flatmates or a travel group.
+
+**Stack:** React 19, TypeScript, Vite, Tailwind CSS 4, shadcn/ui, TanStack Query, React Hook Form, Zod · NestJS 11, Prisma, PostgreSQL 16 · Jest, Supertest
+
+## What it does
+
+- **Wallets and transactions:** cash, bank, UPI and credit card wallets with income and expenses.
+- **Groups:** split a bill equally or with custom shares, and see who owes whom.
+- **Settlements:** record a payment to someone. It counts once they approve it.
+- **Reports:** income and expenses per month and per category.
+
+## Run it
+
+You need Node.js 20.12 or newer and a PostgreSQL 16 database.
+
+```bash
+npm run setup                         # install everything
+cp server/.env.example server/.env    # then fill in the values
+npm run dev                           # database tables, API and app
+```
+
+Open http://localhost:5173. The API runs on http://localhost:3000.
+
+**No PostgreSQL yet?** Set `DB_PASSWORD` and start one with Docker: `docker compose up -d`. Use port 5432 in `server/.env`. On Windows, `npm run dev` can also start a portable copy placed in `server/postgres` (programs in `pgsql`, data in `data`).
+
+## Tests
+
+```bash
+npm test
+```
+
+The end-to-end tests run the real API against a real PostgreSQL database. Set `TEST_DATABASE_URL` to a separate database whose name ends in `_test`.
+
+## How it is built
+
+A request goes through a **guard** (is the user logged in?), a **DTO** (is the input valid?), a **controller**, a **service** (the rules) and **Prisma**.
+
+```
+users ──< wallets ──< wallet_transactions >── shared_expenses or settlements (optional)
+  └──< ledger_members >── group_ledgers
+             ├──< shared_expenses ──< expense_splits
+             └──< settlements
+```
+
+| Decision | Why |
+|---|---|
+| Amounts are `DECIMAL(15,2)` and are added up in whole paise | Floating point can't store 0.1 exactly |
+| The database adds to a balance (`balance = balance + x`) | Reading, adding and saving loses money when requests overlap |
+| Edits and deletes lock the row first | A second delete waits, then sees there is nothing left to undo |
+| A bill, its shares and the wallet payment are saved in one transaction | There is never half a bill |
+| Group balances are calculated, not stored | They can't drift away from the bills |
+| Transactions and expenses are soft-deleted | The history stays available |
+| Only the person being paid can approve a settlement | Nobody can clear their own debt |
+| Different currencies are never added together | ₹100 and $7 have no meaningful total |
+
+**Who pays whom:** the person who owes the most pays the person who is owed the most, until everyone is even. For `n` people this takes at most `n - 1` payments. It is not always the smallest possible number.
+
+## The app
+
+Built for phones first: the menu and the add button are at the bottom, forms slide up, and controls are at least 40 pixels high.
+
+| Decision | Why |
+|---|---|
+| shadcn/ui components, kept in `client/src/components/ui` | Accessible and consistent, and the code is ours to change |
+| Long lists load 30 rows at a time as you scroll | Thousands of transactions open as fast as thirty |
+| One place handles loading, error and empty screens (`components/states.tsx`) | Every screen behaves the same |
+| One place turns failed requests into plain words (`lib/errors.ts`) | Users see what to do next, never server details |
+| A save is never repeated automatically | A payment can't be saved twice by accident |
+| An expired login returns to the same screen after signing in | Nobody loses their place |
+
+## API
+
+All endpoints except sign-up, login and health need an `Authorization: Bearer <token>` header.
+
+| Method and path | Purpose |
+|---|---|
+| `POST /auth/signup`, `POST /auth/login` | Get a token. 10 attempts a minute per address |
+| `GET /users/me`, `PATCH /users/me` | View or change my profile |
+| `POST /users/me/password` | Change my password |
+| `POST /wallets`, `GET /wallets`, `GET /wallets/:id` | My wallets |
+| `POST /transactions`, `PATCH /transactions/:id`, `DELETE /transactions/:id` | Add, edit or delete. `date` is optional and defaults to now |
+| `GET /transactions` | List. Options: `walletId`, `type`, `search`, `limit`, `offset`. The total is in the `X-Total-Count` header |
+| `GET /reports/summary` | Totals per month and category. Options: `months`, `timezone`, `currency` |
+| `POST /group-ledgers`, `GET /group-ledgers`, `GET /group-ledgers/:id` | Groups |
+| `POST /group-ledgers/:id/members` | Add a member by email |
+| `POST /shared-expenses`, `PATCH /shared-expenses/:id`, `DELETE /shared-expenses/:id` | Group bills. `walletId` pays from your own wallet, and `date` defaults to now |
+| `GET /shared-expenses?ledgerId=` | A group's bills. Options: `limit`, `offset` |
+| `POST /settlements`, `GET /settlements`, `PATCH /settlements/:id` | Record, list, approve or reject payments. The list accepts `ledgerId`, `status`, `limit` and `offset`. Payer and payee can each send their own `walletId`, and both balances change on approval |
+| `GET /settlements/balances?ledgerId=` | Who owes whom |
+| `GET /health` | Is the API and its database up? |
+
+## Known limits
+
+- Login tokens last 60 minutes and can't be cancelled early.
+- Any group member can add other members.
