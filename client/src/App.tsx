@@ -1,4 +1,3 @@
-import { lazy } from 'react';
 import { BrowserRouter as Router, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary } from 'react-error-boundary';
@@ -6,6 +5,7 @@ import { CrashScreen } from '@/components/crash-screen';
 import Shell from '@/components/layout/Shell';
 import { Toaster } from '@/components/ui/sonner';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { lazyPage } from '@/lib/lazy-page';
 import { queryClient } from '@/lib/query-client';
 import LoginPage from '@/pages/auth/LoginPage';
 import SignupPage from '@/pages/auth/SignupPage';
@@ -13,13 +13,13 @@ import DashboardPage from '@/pages/dashboard/DashboardPage';
 import NotFoundPage from '@/pages/NotFoundPage';
 
 // Loaded when first opened, so the app starts faster on a phone.
-const TransactionsPage = lazy(() => import('@/pages/transactions/TransactionsPage'));
-const WalletsPage = lazy(() => import('@/pages/wallets/WalletsPage'));
-const GroupLedgersPage = lazy(() => import('@/pages/groups/GroupLedgersPage'));
-const GroupDetailsPage = lazy(() => import('@/pages/groups/GroupDetailsPage'));
-const SettlementsPage = lazy(() => import('@/pages/settlements/SettlementsPage'));
-const ReportsPage = lazy(() => import('@/pages/reports/ReportsPage'));
-const SettingsPage = lazy(() => import('@/pages/settings/SettingsPage'));
+const TransactionsPage = lazyPage(() => import('@/pages/transactions/TransactionsPage'));
+const WalletsPage = lazyPage(() => import('@/pages/wallets/WalletsPage'));
+const GroupLedgersPage = lazyPage(() => import('@/pages/groups/GroupLedgersPage'));
+const GroupDetailsPage = lazyPage(() => import('@/pages/groups/GroupDetailsPage'));
+const SettlementsPage = lazyPage(() => import('@/pages/settlements/SettlementsPage'));
+const ReportsPage = lazyPage(() => import('@/pages/reports/ReportsPage'));
+const SettingsPage = lazyPage(() => import('@/pages/settings/SettingsPage'));
 
 /** Sends visitors to the login page, and back to the same screen afterwards. */
 function ProtectedRoute() {
