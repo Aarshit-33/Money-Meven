@@ -4,7 +4,7 @@ import { ChevronRight, HandCoins, Receipt, Wallet as WalletIcon } from 'lucide-r
 import { useReport } from '@/api/reports';
 import { usePendingSettlements } from '@/api/settlements';
 import { useRecentTransactions } from '@/api/transactions';
-import { useWallets } from '@/api/wallets';
+import { useAllWallets, useWallets } from '@/api/wallets';
 import { PageHeader, SectionTitle } from '@/components/page-header';
 import { EmptyState, QueryView } from '@/components/states';
 import { TransactionRow } from '@/components/transactions/TransactionRow';
@@ -34,7 +34,7 @@ export default function DashboardPage() {
                 ) : (
                     <div className="space-y-7">
                         <Overview wallets={list} />
-                        <RecentTransactions wallets={list} />
+                        <RecentTransactions />
                         <section>
                             <SectionTitle action={<Button variant="ghost" size="sm" asChild><Link to="/wallets">See all</Link></Button>}>Wallets</SectionTitle>
                             <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -85,7 +85,8 @@ function Overview({ wallets }: { wallets: Wallet[] }) {
     );
 }
 
-function RecentTransactions({ wallets }: { wallets: Wallet[] }) {
+function RecentTransactions() {
+    const wallets = useAllWallets().data;
     const recent = useRecentTransactions(5);
     return (
         <section>
@@ -95,7 +96,7 @@ function RecentTransactions({ wallets }: { wallets: Wallet[] }) {
                     <EmptyState icon={Receipt} title="No transactions yet" description="Use Add transaction to record your first expense or income." />
                 ) : (
                     <ul className="divide-y rounded-xl bg-card ring-1 ring-border">
-                        {items.map((t) => <TransactionRow key={t.id} transaction={t} wallet={wallets.find((w) => w.id === t.walletId)} />)}
+                        {items.map((t) => <TransactionRow key={t.id} transaction={t} wallet={wallets?.find((w) => w.id === t.walletId)} />)}
                     </ul>
                 )}
             </QueryView>

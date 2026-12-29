@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Pencil, Plus, Receipt, Search, Trash2 } from 'lucide-react';
 import { useDeleteTransaction, useTransactions } from '@/api/transactions';
-import { useWallets } from '@/api/wallets';
+import { useAllWallets } from '@/api/wallets';
 import { LoadMore } from '@/components/load-more';
 import { PageHeader } from '@/components/page-header';
 import { RowMenu } from '@/components/row-menu';
@@ -39,10 +39,12 @@ export default function TransactionsPage() {
     const [dialog, setDialog] = useState<OpenDialog>(null);
     const text = useDebounced(search.trim());
 
-    const wallets = useWallets().data;
+    const wallets = useAllWallets().data;
     const list = useTransactions({ walletId, type, search: text });
     const remove = useDeleteTransaction();
     const days = useMemo(() => groupByDay(list.items ?? []), [list.items]);
+    // Group payments change only in the group. Moves between wallets and entries of an archived wallet are final.
+    const isLocked = (t: Transaction) => Boolean(t.sharedExpenseId || t.settlementId || t.transferId || wallets?.find((w) => w.id === t.walletId)?.archivedAt);
     const isFiltered = Boolean(walletId || type || text);
 
     const clearFilters = () => {
@@ -64,7 +66,7 @@ export default function TransactionsPage() {
                 </InputGroup>
                 <NativeSelect aria-label="Wallet" value={walletId} onChange={(e) => setWalletId(e.target.value)}>
                     <NativeSelectOption value="">All wallets</NativeSelectOption>
-                    {wallets?.map((w) => <NativeSelectOption key={w.id} value={w.id}>{w.name}</NativeSelectOption>)}
+                    {wallets?.map((w) => <NativeSelectOption key={w.id} value={w.id}>{w.name}{w.archivedAt && ' (archived)'}</NativeSelectOption>)}
                 </NativeSelect>
                 <NativeSelect aria-label="Type" value={type} onChange={(e) => setType(e.target.value)}>
                     <NativeSelectOption value="">All types</NativeSelectOption>
@@ -95,8 +97,7 @@ export default function TransactionsPage() {
                                 <ul className="divide-y rounded-xl border bg-card">
                                     {items.map((t) => (
                                         <TransactionRow key={t.id} transaction={t} wallet={wallets?.find((w) => w.id === t.walletId)}>
-                                            {/* Group payments can only be changed in the group, so they have no menu. */}
-                                            {t.sharedExpenseId || t.settlementId ? <span className="w-11 shrink-0 pointer-fine:w-9" /> : (
+                                            {isLocked(t) ? <span className="w-11 shrink-0 pointer-fine:w-9" /> : (
                                                 <RowMenu
                                                     label={`Options for ${t.description || t.category || 'this transaction'}`}
                                                     actions={[

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { PieChart } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import { useReport } from '@/api/reports';
-import { useWallets } from '@/api/wallets';
+import { useAllWallets } from '@/api/wallets';
 import { PageHeader, SectionTitle } from '@/components/page-header';
 import { EmptyState, QueryView } from '@/components/states';
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip } from '@/components/ui/chart';
@@ -24,7 +24,7 @@ const CARD = 'rounded-xl bg-card p-4 ring-1 ring-border';
 export default function ReportsPage() {
     const [months, setMonths] = useState(6);
     const [chosenCurrency, setCurrency] = useState<string | null>(null);
-    const currencies = totalsByCurrency(useWallets().data ?? []).map((t) => t.currency);
+    const currencies = totalsByCurrency(useAllWallets().data ?? []).map((t) => t.currency);
     const currency = chosenCurrency ?? currencies[0] ?? 'INR';
     const report = useReport(months, currency);
 

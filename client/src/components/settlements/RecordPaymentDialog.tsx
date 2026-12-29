@@ -66,7 +66,7 @@ export default function RecordPaymentDialog({ groupId = '', payeeId = '', amount
                     name="groupId"
                     label="Group"
                     placeholder={groups.isPending ? 'Loading…' : 'Choose a group'}
-                    options={groups.data?.map((g) => ({ value: g.id, label: g.name })) ?? []}
+                    options={groups.data?.filter((g) => g.status === 'ACTIVE').map((g) => ({ value: g.id, label: g.name })) ?? []}
                     onInput={() => {
                         setValue('payeeId', '');
                         setValue('walletId', '');

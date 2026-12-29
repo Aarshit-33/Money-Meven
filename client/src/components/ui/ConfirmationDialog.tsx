@@ -13,26 +13,28 @@ import {
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 
-interface ConfirmationDialogProps<T> {
+interface ConfirmationDialogProps<T, R> {
     title: string;
     message: string;
     confirmText: string;
-    successMessage: string;
-    mutation: UseMutationResult<unknown, Error, T>;
+    successMessage: string | ((result: R) => string);
+    mutation: UseMutationResult<R, Error, T>;
     variables: T;
     onClose: () => void;
+    onDone?: (result: R) => void;
 }
 
 /** Asks first, and stays open with the reason if it doesn't work. */
-export default function ConfirmationDialog<T>({ title, message, confirmText, successMessage, mutation, variables, onClose }: ConfirmationDialogProps<T>) {
+export default function ConfirmationDialog<T, R>({ title, message, confirmText, successMessage, mutation, variables, onClose, onDone }: ConfirmationDialogProps<T, R>) {
     const close = () => {
         mutation.reset();
         onClose();
     };
     const confirm = () => mutation.mutate(variables, {
-        onSuccess: () => {
-            toast.success(successMessage);
+        onSuccess: (result) => {
+            toast.success(typeof successMessage === 'string' ? successMessage : successMessage(result));
             close();
+            onDone?.(result);
         },
     });
 

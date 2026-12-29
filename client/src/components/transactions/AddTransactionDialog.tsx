@@ -71,7 +71,7 @@ function TransactionForm({ transaction, walletId, onClose }: AddTransactionDialo
         amount: transaction ? Number(transaction.amount).toFixed(2) : '',
         day: toDay(transaction && new Date(transaction.date)),
         // With one wallet there is nothing to choose.
-        walletId: transaction?.walletId ?? walletId ?? (wallets.length === 1 ? wallets[0].id : ''),
+        walletId: transaction?.walletId ?? wallets.find((w) => w.id === walletId)?.id ?? (wallets.length === 1 ? wallets[0].id : ''),
         category: transaction?.category ?? '',
         description: transaction?.description ?? '',
     }));

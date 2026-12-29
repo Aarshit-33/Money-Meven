@@ -1,19 +1,23 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, CircleCheck, HandCoins, Pencil, Plus, Receipt, Trash2, UserPlus } from 'lucide-react';
-import { useBalances, useBills, useDeleteBill, useGroup } from '@/api/groups';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Archive, ArrowLeft, CircleCheck, HandCoins, Pencil, Plus, Receipt, Trash2, UserPlus } from 'lucide-react';
+import { toast } from 'sonner';
+import { useBalances, useBills, useDeleteBill, useDeleteGroup, useGroup, useRenameGroup, useReopenGroup } from '@/api/groups';
 import { usePendingSettlements, useSettlements } from '@/api/settlements';
 import BillDialog from '@/components/groups/BillDialog';
 import { AddMemberDialog } from '@/components/groups/GroupDialogs';
+import { FormError } from '@/components/form-dialog';
 import { LoadMore } from '@/components/load-more';
 import { PageHeader, SectionTitle } from '@/components/page-header';
 import { PersonAvatar } from '@/components/person-avatar';
+import { RenameDialog } from '@/components/rename-dialog';
 import { RowMenu } from '@/components/row-menu';
 import RecordPaymentDialog from '@/components/settlements/RecordPaymentDialog';
 import { SettlementActions } from '@/components/settlements/SettlementActions';
 import { SettlementRow } from '@/components/settlements/SettlementRow';
 import { EmptyState, QueryView } from '@/components/states';
 import ConfirmationDialog from '@/components/ui/ConfirmationDialog';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useUser } from '@/context/AuthContext';
@@ -38,20 +42,41 @@ export default function GroupDetailsPage() {
     );
 }
 
-type OpenDialog = { kind: 'bill'; bill?: Bill } | { kind: 'member' } | { kind: 'pay'; payeeId?: string; amount?: number } | { kind: 'delete'; bill: Bill } | null;
+type OpenDialog = { kind: 'bill'; bill?: Bill } | { kind: 'member' | 'rename' | 'deleteGroup' } | { kind: 'pay'; payeeId?: string; amount?: number } | { kind: 'delete'; bill: Bill } | null;
 
 function GroupView({ group }: { group: Group }) {
     const [dialog, setDialog] = useState<OpenDialog>(null);
+    const navigate = useNavigate();
+    const isAdmin = useIsAdmin(group);
+    const rename = useRenameGroup(group.id);
+    const removeGroup = useDeleteGroup();
     const removeBill = useDeleteBill();
     const close = () => setDialog(null);
+    const isArchived = group.status === 'ARCHIVED';
     const people = group.members.length;
 
     return (
         <>
             <PageHeader title={group.name} description={`${GROUP_TYPES[group.type]} · ${people} ${people === 1 ? 'member' : 'members'}`}>
-                <Button variant="outline" onClick={() => setDialog({ kind: 'member' })}><UserPlus aria-hidden /> Add member</Button>
-                <Button onClick={() => setDialog({ kind: 'bill' })}><Plus aria-hidden /> Add bill</Button>
+                {!isArchived && (
+                    <>
+                        <Button variant="outline" onClick={() => setDialog({ kind: 'member' })}><UserPlus aria-hidden /> Add member</Button>
+                        <Button onClick={() => setDialog({ kind: 'bill' })}><Plus aria-hidden /> Add bill</Button>
+                        {isAdmin && (
+                            <div className="flex-none!">
+                                <RowMenu
+                                    label="Group options"
+                                    actions={[
+                                        { name: 'Rename', icon: <Pencil />, onSelect: () => setDialog({ kind: 'rename' }) },
+                                        { name: 'Delete', icon: <Trash2 />, onSelect: () => setDialog({ kind: 'deleteGroup' }), destructive: true },
+                                    ]}
+                                />
+                            </div>
+                        )}
+                    </>
+                )}
             </PageHeader>
+            {isArchived && <ArchivedNotice group={group} isAdmin={isAdmin} />}
 
             <Tabs defaultValue="bills">
                 <TabsList className="mb-2 w-full sm:w-80">
@@ -70,6 +95,19 @@ function GroupView({ group }: { group: Group }) {
                 </TabsContent>
             </Tabs>
 
+            {dialog?.kind === 'rename' && <RenameDialog title="Rename group" name={group.name} mutation={rename} onClose={close} />}
+            {dialog?.kind === 'deleteGroup' && (
+                <ConfirmationDialog
+                    title={`Delete ${group.name}?`}
+                    message="Everyone must be settled up first. The bills stay readable for all members, and you can reopen the group at any time. A group without any bills or payments is deleted for good."
+                    confirmText="Delete group"
+                    successMessage={({ result }) => (result === 'DELETED' ? 'Group deleted' : 'Group archived')}
+                    mutation={removeGroup}
+                    variables={group.id}
+                    onClose={close}
+                    onDone={({ result }) => result === 'DELETED' && navigate('/groups', { replace: true })}
+                />
+            )}
             {dialog?.kind === 'member' && <AddMemberDialog groupId={group.id} onClose={close} />}
             {dialog?.kind === 'bill' && <BillDialog group={group} bill={dialog.bill} onClose={close} />}
             {dialog?.kind === 'pay' && <RecordPaymentDialog groupId={group.id} payeeId={dialog.payeeId} amount={dialog.amount} onClose={close} />}
@@ -85,6 +123,29 @@ function GroupView({ group }: { group: Group }) {
                 />
             )}
         </>
+    );
+}
+
+function useIsAdmin(group: Group) {
+    const user = useUser();
+    return group.members.some((m) => m.userId === user.id && m.role === 'ADMIN');
+}
+
+function ArchivedNotice({ group, isAdmin }: { group: Group; isAdmin: boolean }) {
+    const reopen = useReopenGroup();
+    return (
+        <div className="mb-5 space-y-2">
+            <Alert>
+                <Archive />
+                <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                    This group is archived. You can read everything, but nothing can change.{!isAdmin && ' Its admin can reopen it.'}
+                    {isAdmin && (
+                        <Button variant="outline" disabled={reopen.isPending} onClick={() => reopen.mutate(group.id, { onSuccess: () => toast.success('Group reopened') })}>Reopen group</Button>
+                    )}
+                </AlertDescription>
+            </Alert>
+            <FormError error={reopen.error} />
+        </div>
     );
 }
 
@@ -104,7 +165,7 @@ function Bills({ group, onAdd, onEdit, onDelete }: BillsProps) {
         <QueryView query={bills} data={bills.items}>
             {(items) => items.length === 0 ? (
                 <EmptyState icon={Receipt} title="No bills yet" description={group.members.length === 1 ? 'Add the other people first. Then new bills are split between everyone.' : 'Add the first bill and it is split between everyone.'}>
-                    <Button onClick={onAdd}>Add bill</Button>
+                    {group.status === 'ACTIVE' && <Button onClick={onAdd}>Add bill</Button>}
                 </EmptyState>
             ) : (
                 <>
@@ -125,7 +186,7 @@ function Bills({ group, onAdd, onEdit, onDelete }: BillsProps) {
                                         <p className="text-sm text-muted-foreground">Your share {formatMoney(myShare, group.currency)}</p>
                                     </div>
                                     {/* Only the person who added a bill can change it. */}
-                                    {bill.createdById === user.id ? (
+                                    {bill.createdById === user.id && group.status === 'ACTIVE' ? (
                                         <RowMenu
                                             label={`Options for ${bill.description}`}
                                             actions={[
@@ -213,11 +274,11 @@ function Payments({ group, onPay }: { group: Group; onPay: () => void }) {
         <QueryView query={settlements} data={settlements.items}>
             {(items) => items.length === 0 ? (
                 <EmptyState icon={HandCoins} title="No payments yet" description="When you pay someone back, record it here so the balances stay right.">
-                    {group.members.length > 1 && <Button onClick={onPay}>Record a payment</Button>}
+                    {group.members.length > 1 && group.status === 'ACTIVE' && <Button onClick={onPay}>Record a payment</Button>}
                 </EmptyState>
             ) : (
                 <>
-                    <SectionTitle action={<Button variant="outline" size="sm" onClick={onPay}>Record a payment</Button>}>Payments in this group</SectionTitle>
+                    <SectionTitle action={group.status === 'ACTIVE' && <Button variant="outline" size="sm" onClick={onPay}>Record a payment</Button>}>Payments in this group</SectionTitle>
                     <ul className={LIST}>
                         {items.map((s) => (
                             <SettlementRow key={s.id} settlement={s}>

@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useLongList } from '@/hooks/use-long-list';
-import type { Balances, Bill, Group, GroupSummary, GroupType } from '@/types';
+import type { Balances, Bill, Group, GroupSummary, GroupType, Removal } from '@/types';
 
 export interface BillInput {
     description: string;
@@ -15,6 +15,7 @@ export interface BillInput {
     walletId?: string | null;
 }
 
+/** Also has the archived ones, which nobody can change. */
 export function useGroups() {
     return useQuery({
         queryKey: ['groups'],
@@ -46,6 +47,18 @@ export function useCreateGroup() {
     return useMutation({
         mutationFn: async (group: { name: string; type: GroupType }) => (await api.post<GroupSummary>('/group-ledgers', group)).data,
     });
+}
+
+export function useRenameGroup(groupId: string) {
+    return useMutation({ mutationFn: (name: string) => api.patch(`/group-ledgers/${groupId}`, { name }) });
+}
+
+export function useDeleteGroup() {
+    return useMutation({ mutationFn: async (groupId: string) => (await api.delete<Removal>(`/group-ledgers/${groupId}`)).data });
+}
+
+export function useReopenGroup() {
+    return useMutation({ mutationFn: (groupId: string) => api.post(`/group-ledgers/${groupId}/reopen`) });
 }
 
 export function useAddMember(groupId: string) {

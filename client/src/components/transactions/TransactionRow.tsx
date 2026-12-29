@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowDownLeft, ArrowUpRight, HandCoins, Users } from 'lucide-react';
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, HandCoins, Users } from 'lucide-react';
 import { formatMoney } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { Transaction, Wallet } from '@/types';
@@ -8,9 +8,9 @@ const TYPE_LABELS = { INCOME: 'Income', EXPENSE: 'Expense', TRANSFER_IN: 'Money 
 
 export function TransactionRow({ transaction: t, wallet, children }: { transaction: Transaction; wallet?: Wallet; children?: ReactNode }) {
     const isIn = t.type === 'INCOME' || t.type === 'TRANSFER_IN';
-    const Icon = t.settlementId ? HandCoins : t.sharedExpenseId ? Users : isIn ? ArrowDownLeft : ArrowUpRight;
+    const Icon = t.settlementId ? HandCoins : t.sharedExpenseId ? Users : t.transferId ? ArrowLeftRight : isIn ? ArrowDownLeft : ArrowUpRight;
     const title = t.description || t.category || TYPE_LABELS[t.type];
-    const source = t.settlementId ? 'Settlement' : t.sharedExpenseId ? 'Group bill' : null;
+    const source = t.settlementId ? 'Settlement' : t.sharedExpenseId ? 'Group bill' : t.transferId ? 'Between your wallets' : null;
     const details = [source, t.category !== title && t.category, wallet?.name].filter(Boolean).join(' · ');
 
     return (

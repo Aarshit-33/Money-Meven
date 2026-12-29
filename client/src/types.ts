@@ -18,6 +18,13 @@ export interface Wallet {
     type: WalletType;
     currency: string;
     balance: string;
+    /** Set when it was deleted but has past entries. */
+    archivedAt: string | null;
+}
+
+/** What deleting did. Anything with history is archived instead. */
+export interface Removal {
+    result: 'DELETED' | 'ARCHIVED';
 }
 
 export type TransactionType = 'INCOME' | 'EXPENSE' | 'TRANSFER_IN' | 'TRANSFER_OUT';
@@ -33,6 +40,8 @@ export interface Transaction {
     /** Set when it belongs to a group bill or settlement, so it can only be changed there. */
     sharedExpenseId: string | null;
     settlementId: string | null;
+    /** Set when it moved money between the user's own wallets. It is final. */
+    transferId: string | null;
 }
 
 export type GroupType = 'FLAT' | 'TRIP' | 'EVENT' | 'CUSTOM';
@@ -42,6 +51,7 @@ export interface GroupSummary {
     name: string;
     type: GroupType;
     currency: string;
+    status: 'ACTIVE' | 'ARCHIVED';
 }
 
 export interface Member {
