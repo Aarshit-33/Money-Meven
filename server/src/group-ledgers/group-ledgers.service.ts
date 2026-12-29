@@ -3,6 +3,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { GroupLedger } from '@prisma/client';
 import { CreateGroupLedgerDto } from './dto/group-ledger.dto';
 import { UsersService } from '../users/users.service';
+import { loadBalances } from '../settlements/load-balances';
+import { lockOpenGroup } from './open-group';
 
 @Injectable()
 export class GroupLedgersService {
@@ -43,18 +45,67 @@ export class GroupLedgersService {
         }
 
         // 4. Add Member
-        return this.prisma.ledgerMember.create({
-            data: {
-                ledgerId,
-                userId: userToAdd.id,
-                role: 'MEMBER'
-            },
-            include: {
-                user: {
-                    select: { id: true, name: true, username: true }
+        return this.prisma.$transaction(async (tx) => {
+            await lockOpenGroup(tx, ledgerId);
+            return tx.ledgerMember.create({
+                data: {
+                    ledgerId,
+                    userId: userToAdd.id,
+                    role: 'MEMBER'
+                },
+                include: {
+                    user: {
+                        select: { id: true, name: true, username: true }
+                    }
                 }
-            }
+            });
         });
+    }
+
+    async rename(userId: string, id: string, name: string): Promise<GroupLedger> {
+        await this.checkAdmin(userId, id, 'rename');
+        return this.prisma.$transaction(async (tx) => {
+            await lockOpenGroup(tx, id);
+            return tx.groupLedger.update({ where: { id }, data: { name } });
+        });
+    }
+
+    async reopen(userId: string, id: string): Promise<GroupLedger> {
+        await this.checkAdmin(userId, id, 'reopen');
+        return this.prisma.groupLedger.update({ where: { id }, data: { status: 'ACTIVE' } });
+    }
+
+    /** Deletes a group that was never used. One with history is archived, but only when nobody owes anything. */
+    async remove(userId: string, id: string): Promise<{ result: 'DELETED' | 'ARCHIVED' }> {
+        await this.checkAdmin(userId, id, 'delete');
+        return this.prisma.$transaction(async (tx) => {
+            // Waits for bills and payments being saved right now, and makes later ones wait for the result.
+            await tx.$queryRaw`SELECT "id" FROM "group_ledgers" WHERE "id" = ${id} FOR UPDATE`;
+            await lockOpenGroup(tx, id);
+
+            const inGroup = { where: { ledgerId: id } };
+            if (await tx.sharedExpense.count(inGroup) + await tx.settlement.count(inGroup) === 0) {
+                await tx.ledgerMember.deleteMany(inGroup);
+                await tx.groupLedger.delete({ where: { id } });
+                return { result: 'DELETED' };
+            }
+
+            if (await tx.settlement.count({ where: { ledgerId: id, status: 'PENDING' } })) {
+                throw new ConflictException('A payment in this group is still waiting for approval. It must be answered first.');
+            }
+            const balances = await loadBalances(tx, id);
+            if ([...balances.values()].some((cents) => cents !== 0)) {
+                throw new ConflictException('Someone still owes money in this group. Everyone must settle up first.');
+            }
+            await tx.groupLedger.update({ where: { id }, data: { status: 'ARCHIVED' } });
+            return { result: 'ARCHIVED' };
+        });
+    }
+
+    private async checkAdmin(userId: string, ledgerId: string, action: 'rename' | 'delete' | 'reopen') {
+        const member = await this.prisma.ledgerMember.findUnique({ where: { ledgerId_userId: { ledgerId, userId } } });
+        if (!member) throw new ForbiddenException('Access denied or ledger not found');
+        if (member.role !== 'ADMIN') throw new ForbiddenException(`Only the group's admin can ${action} it`);
     }
 
     async create(userId: string, data: CreateGroupLedgerDto) {

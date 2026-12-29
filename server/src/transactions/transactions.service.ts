@@ -97,6 +97,9 @@ export class TransactionsService {
         if (transaction.settlementId) {
             throw new ConflictException('This belongs to an approved settlement, so it is final.');
         }
+        if (transaction.transferId) {
+            throw new ConflictException('This moved money between two of your wallets, so it is final.');
+        }
         return transaction;
     }
 }

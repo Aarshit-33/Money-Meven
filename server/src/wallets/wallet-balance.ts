@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma, TransactionType } from '@prisma/client';
 
 /** How a transaction changes its wallet: money in is positive, money out is negative. */
@@ -6,9 +6,18 @@ export function balanceEffect(type: TransactionType, amount: Prisma.Decimal): Pr
     return type === 'INCOME' || type === 'TRANSFER_IN' ? amount : amount.negated();
 }
 
-/** The database does the adding, so changes made at the same time can't overwrite each other. */
+export const archivedWallet = () => new ConflictException('This uses an archived wallet. Restore the wallet first.');
+
+/**
+ * The only way a balance changes. The database does the adding, so changes made at the same time
+ * can't overwrite each other, and an archived wallet never matches, so its hidden balance stays zero.
+ */
 export async function changeBalance(tx: Prisma.TransactionClient, walletId: string, change: Prisma.Decimal) {
-    await tx.wallet.update({ where: { id: walletId }, data: { balance: { increment: change } } });
+    const { count } = await tx.wallet.updateMany({
+        where: { id: walletId, archivedAt: null },
+        data: { balance: { increment: change } },
+    });
+    if (count === 0) throw archivedWallet();
 }
 
 /** Locks several wallets, always in the same order, so two moves in opposite directions can't block each other. */
@@ -25,4 +34,5 @@ export async function checkWalletOwner(tx: Prisma.TransactionClient, walletId: s
     if (groupCurrency && wallet.currency !== groupCurrency) {
         throw new BadRequestException(`This wallet uses ${wallet.currency}, but the group uses ${groupCurrency}`);
     }
+    return wallet;
 }

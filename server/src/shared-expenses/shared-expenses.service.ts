@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, ForbiddenException, BadRequestException 
 import { PrismaService } from '../prisma/prisma.service';
 import { LedgerMember, Prisma, SharedExpense } from '@prisma/client';
 import { fromCents, splitEqually, toCents } from '../common/money';
+import { lockOpenGroup } from '../group-ledgers/open-group';
 import { balanceEffect, changeBalance, checkWalletOwner, lockWallets } from '../wallets/wallet-balance';
 import { CreateSharedExpenseDto, SharedExpenseQueryDto, SplitDto, UpdateSharedExpenseDto } from './dto/shared-expense.dto';
 
@@ -28,6 +29,7 @@ export class SharedExpensesService {
 
         // The bill, its shares and the wallet payment are saved together or not at all.
         return this.prisma.$transaction(async (tx) => {
+            await lockOpenGroup(tx, ledger.id);
             const expense = await tx.sharedExpense.create({
                 data: {
                     ledgerId: data.ledgerId,
@@ -97,14 +99,23 @@ export class SharedExpensesService {
                 include: expenseDetails,
             });
 
-            // Undo the old wallet payment, then pay again with the new details.
-            const oldWalletId = (await this.findWalletPayment(tx, expenseId))?.walletId ?? null;
-            await lockWallets(tx, [oldWalletId, data.walletId].filter((id) => typeof id === 'string'));
-            await this.undoWalletPayment(tx, expenseId);
+            const payment = await this.findWalletPayment(tx, expenseId);
+            const oldWalletId = payment?.walletId ?? null;
             const payer = members.find((m) => m.id === updated.payerId)!;
             // If someone else is now the payer, the old wallet no longer applies.
             const keptWalletId = payer.userId === userId ? oldWalletId : null;
             const walletId = data.walletId === undefined ? keptWalletId : data.walletId;
+
+            if (payment && payer.userId === userId && walletId === payment.walletId && payment.amount.equals(updated.amount)) {
+                // The balance stays the same, so this also works when the wallet was archived since.
+                const { description, category, date } = updated;
+                await tx.walletTransaction.update({ where: { id: payment.id }, data: { description, category, date } });
+                return updated;
+            }
+
+            // Undo the old wallet payment, then pay again with the new details.
+            await lockWallets(tx, [oldWalletId, data.walletId].filter((id) => typeof id === 'string'));
+            await this.undoWalletPayment(tx, expenseId);
             if (walletId !== null) {
                 await this.payFromWallet(tx, userId, payer, walletId, updated, expense.ledger.currency);
             }
@@ -196,6 +207,7 @@ export class SharedExpensesService {
         if (expense.createdById !== userId) {
             throw new ForbiddenException(`Only the person who added this expense can ${action} it`);
         }
+        await lockOpenGroup(tx, expense.ledgerId);
         return expense;
     }
 }

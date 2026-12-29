@@ -1,7 +1,8 @@
-import { Controller, Get, Post, Body, Param, UseGuards, Request } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, Request, HttpCode } from '@nestjs/common';
 import { GroupLedgersService } from './group-ledgers.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AddMemberDto, CreateGroupLedgerDto } from './dto/group-ledger.dto';
+import { RenameDto } from '../common/rename.dto';
 import { Request as ExpressRequest } from 'express';
 
 @UseGuards(JwtAuthGuard)
@@ -22,6 +23,22 @@ export class GroupLedgersController {
     @Get(':id')
     findOne(@Request() req: ExpressRequest & { user: { userId: string } }, @Param('id') id: string) {
         return this.groupLedgersService.findOne(id, req.user.userId);
+    }
+
+    @Patch(':id')
+    rename(@Request() req: ExpressRequest & { user: { userId: string } }, @Param('id') id: string, @Body() data: RenameDto) {
+        return this.groupLedgersService.rename(req.user.userId, id, data.name);
+    }
+
+    @Delete(':id')
+    remove(@Request() req: ExpressRequest & { user: { userId: string } }, @Param('id') id: string) {
+        return this.groupLedgersService.remove(req.user.userId, id);
+    }
+
+    @Post(':id/reopen')
+    @HttpCode(200)
+    reopen(@Request() req: ExpressRequest & { user: { userId: string } }, @Param('id') id: string) {
+        return this.groupLedgersService.reopen(req.user.userId, id);
     }
 
     @Post(':id/members')

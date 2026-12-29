@@ -45,15 +45,17 @@ enum WalletType {
 }
 
 model Wallet {
-  id        String     @id @default(uuid())
-  userId    String
-  user      User       @relation(fields: [userId], references: [id])
-  name      String
-  type      WalletType
-  currency  String     @default("INR")
-  balance   Decimal    @default(0.00) @db.Decimal(15, 2)
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
+  id         String     @id @default(uuid())
+  userId     String
+  user       User       @relation(fields: [userId], references: [id])
+  name       String
+  type       WalletType
+  currency   String     @default("INR")
+  balance    Decimal    @default(0.00) @db.Decimal(15, 2)
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  // Set when the owner removes a wallet that has history. Its balance is then zero and can't change.
+  archivedAt DateTime?
 
   transactions    WalletTransaction[]
   settlementsPaid Settlement[]
@@ -85,6 +87,9 @@ model WalletTransaction {
   // Set when this is one side of a settlement between two group members.
   settlementId    String?
   settlement      Settlement?    @relation(fields: [settlementId], references: [id], onDelete: Restrict)
+
+  // The same on both sides of a move between the user's own wallets.
+  transferId String?
 
   createdAt DateTime  @default(now())
   deletedAt DateTime?

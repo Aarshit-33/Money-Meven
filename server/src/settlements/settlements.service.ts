@@ -1,8 +1,10 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma, Settlement } from '@prisma/client';
-import { balanceEffect, changeBalance, checkWalletOwner, lockWallets } from '../wallets/wallet-balance';
-import { calculateBalances, suggestPayments } from './balances';
+import { archivedWallet, balanceEffect, changeBalance, checkWalletOwner, lockWallets } from '../wallets/wallet-balance';
+import { lockOpenGroup } from '../group-ledgers/open-group';
+import { suggestPayments } from './balances';
+import { loadBalances } from './load-balances';
 import { CreateSettlementDto, SettlementQueryDto, UpdateSettlementDto } from './dto/settlement.dto';
 
 /** The payer's choice of wallet is private, so it is never sent to anyone else in the group. */
@@ -36,22 +38,27 @@ export class SettlementsService {
             throw new BadRequestException('Cannot settle with yourself');
         }
 
-        if (data.walletId !== undefined) {
-            await checkWalletOwner(this.prisma, data.walletId, userId, payer.ledger.currency);
-        }
-
         // 3. Create Settlement
-        const settlement = await this.prisma.settlement.create({
-            data: {
-                ledgerId: data.ledgerId,
-                payerId: payer.id,
-                payeeId: data.payeeId,
-                amount: data.amount,
-                status: 'PENDING',
-                payerWalletId: data.walletId,
+        return this.prisma.$transaction(async (tx) => {
+            await lockOpenGroup(tx, data.ledgerId);
+            if (data.walletId !== undefined) {
+                // Locked, so the wallet can't be archived while a payment from it is being saved.
+                await lockWallets(tx, [data.walletId]);
+                const wallet = await checkWalletOwner(tx, data.walletId, userId, payer.ledger.currency);
+                if (wallet.archivedAt) throw archivedWallet();
             }
+            const settlement = await tx.settlement.create({
+                data: {
+                    ledgerId: data.ledgerId,
+                    payerId: payer.id,
+                    payeeId: data.payeeId,
+                    amount: data.amount,
+                    status: 'PENDING',
+                    payerWalletId: data.walletId,
+                }
+            });
+            return withoutWallet(settlement);
         });
-        return withoutWallet(settlement);
     }
 
     async findAll(userId: string, { ledgerId, status, limit, offset }: SettlementQueryDto) {
@@ -104,6 +111,7 @@ export class SettlementsService {
 
         // The answer and both wallet changes are saved together or not at all.
         return this.prisma.$transaction(async (tx) => {
+            await lockOpenGroup(tx, settlement.ledgerId);
             // Only a pending settlement can be answered, and only once, even if two answers arrive together.
             const { count } = await tx.settlement.updateMany({
                 where: { id, status: 'PENDING' },
@@ -150,17 +158,7 @@ export class SettlementsService {
         const userMember = ledger.members.find(m => m.userId === userId);
         if (!userMember) throw new ForbiddenException('Access denied');
 
-        const [expenses, settlements] = await Promise.all([
-            this.prisma.sharedExpense.findMany({
-                where: { ledgerId, deletedAt: null },
-                include: { splits: true }
-            }),
-            this.prisma.settlement.findMany({
-                where: { ledgerId, status: 'APPROVED' } // Only count approved settlements
-            })
-        ]);
-
-        const balances = calculateBalances(ledger.members.map(m => m.id), expenses, settlements);
+        const balances = await loadBalances(this.prisma, ledgerId);
         const users = new Map(ledger.members.map(m => [m.id, m.user]));
 
         return {

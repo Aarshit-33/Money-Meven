@@ -53,6 +53,8 @@ users ──< wallets ──< wallet_transactions >── shared_expenses or set
 | Group balances are calculated, not stored | They can't drift away from the bills |
 | Transactions and expenses are soft-deleted | The history stays available |
 | Only the person being paid can approve a settlement | Nobody can clear their own debt |
+| Deleting a wallet or group that has history only archives it | Past entries, reports and other people's records stay correct |
+| A group can't be archived while someone owes money, or a wallet while it holds any | Nobody can hide a debt, and no money disappears |
 | Different currencies are never added together | ₹100 and $7 have no meaningful total |
 
 **Who pays whom:** the person who owes the most pays the person who is owed the most, until everyone is even. For `n` people this takes at most `n - 1` payments. It is not always the smallest possible number.
@@ -79,11 +81,15 @@ All endpoints except sign-up, login and health need an `Authorization: Bearer <t
 | `POST /auth/signup`, `POST /auth/login` | Get a token. 10 attempts a minute per address |
 | `GET /users/me`, `PATCH /users/me` | View or change my profile |
 | `POST /users/me/password` | Change my password |
-| `POST /wallets`, `GET /wallets`, `GET /wallets/:id` | My wallets |
+| `POST /wallets`, `GET /wallets`, `GET /wallets/:id` | My wallets. `archivedAt` is set on archived ones |
+| `PATCH /wallets/:id`, `POST /wallets/:id/restore` | Rename, or bring back from the archive |
+| `DELETE /wallets/:id` | Delete, or archive if it has history. `?moveTo=` names the wallet that takes over the balance |
 | `POST /transactions`, `PATCH /transactions/:id`, `DELETE /transactions/:id` | Add, edit or delete. `date` is optional and defaults to now |
 | `GET /transactions` | List. Options: `walletId`, `type`, `search`, `limit`, `offset`. The total is in the `X-Total-Count` header |
 | `GET /reports/summary` | Totals per month and category. Options: `months`, `timezone`, `currency` |
 | `POST /group-ledgers`, `GET /group-ledgers`, `GET /group-ledgers/:id` | Groups |
+| `PATCH /group-ledgers/:id`, `POST /group-ledgers/:id/reopen` | Rename, or reopen an archived group. Admin only |
+| `DELETE /group-ledgers/:id` | Delete, or archive if it has history. Admin only, and only when everyone is settled up |
 | `POST /group-ledgers/:id/members` | Add a member by email |
 | `POST /shared-expenses`, `PATCH /shared-expenses/:id`, `DELETE /shared-expenses/:id` | Group bills. `walletId` pays from your own wallet, and `date` defaults to now |
 | `GET /shared-expenses?ledgerId=` | A group's bills. Options: `limit`, `offset` |
