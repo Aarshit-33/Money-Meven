@@ -1,177 +1,133 @@
-import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import axios from 'axios';
-import { Plus, Search, Filter, Edit2, Trash2 } from 'lucide-react';
-import { cn } from '../../lib/utils';
-import AddTransactionDialog from '../../components/transactions/AddTransactionDialog';
-import ConfirmationDialog from '../../components/ui/ConfirmationDialog';
+import { useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { Pencil, Plus, Receipt, Search, Trash2 } from 'lucide-react';
+import { useDeleteTransaction, useTransactions } from '@/api/transactions';
+import { useWallets } from '@/api/wallets';
+import { LoadMore } from '@/components/load-more';
+import { PageHeader } from '@/components/page-header';
+import { RowMenu } from '@/components/row-menu';
+import { EmptyState, QueryView } from '@/components/states';
+import AddTransactionDialog from '@/components/transactions/AddTransactionDialog';
+import { TransactionRow } from '@/components/transactions/TransactionRow';
+import ConfirmationDialog from '@/components/ui/ConfirmationDialog';
+import { Button } from '@/components/ui/button';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { useDebounced } from '@/hooks/use-debounced';
+import { formatDay, formatMoney } from '@/lib/format';
+import { cn } from '@/lib/utils';
+import type { Transaction } from '@/types';
 
-interface TransactionData {
-    id: string;
-    amount: string;
-    type: 'INCOME' | 'EXPENSE';
-    description?: string;
-    date: string;
-    walletId: string;
+type OpenDialog = { kind: 'add' } | { kind: 'edit' | 'delete'; transaction: Transaction } | null;
+
+/** The list is already sorted by date, so neighbours with the same day belong together. */
+function groupByDay(items: Transaction[]) {
+    const days: { day: string; items: Transaction[] }[] = [];
+    for (const item of items) {
+        const day = formatDay(item.date);
+        if (days.at(-1)?.day === day) days.at(-1)!.items.push(item);
+        else days.push({ day, items: [item] });
+    }
+    return days;
 }
 
 export default function TransactionsPage() {
-    const queryClient = useQueryClient();
-    const [isAddOpen, setIsAddOpen] = useState(false);
-    const [filter, setFilter] = useState('');
-    const [editingTransaction, setEditingTransaction] = useState<TransactionData | null>(null);
+    const cameFromWallet = (useLocation().state as { walletId?: string } | null)?.walletId ?? '';
+    const [walletId, setWalletId] = useState(cameFromWallet);
+    const [type, setType] = useState('');
+    const [search, setSearch] = useState('');
+    const [dialog, setDialog] = useState<OpenDialog>(null);
+    const text = useDebounced(search.trim());
 
-    const [confirmOpen, setConfirmOpen] = useState(false);
-    const [transactionToDelete, setTransactionToDelete] = useState<{ id: string, description: string } | null>(null);
+    const wallets = useWallets().data;
+    const list = useTransactions({ walletId, type, search: text });
+    const remove = useDeleteTransaction();
+    const days = useMemo(() => groupByDay(list.items ?? []), [list.items]);
+    const isFiltered = Boolean(walletId || type || text);
 
-    const { data: transactions, isLoading } = useQuery<TransactionData[]>({
-        queryKey: ['transactions'],
-        queryFn: async () => {
-            const res = await axios.get('/api/transactions');
-            return res.data;
-        },
-    });
-
-    const filteredTransactions = transactions?.filter(t =>
-        (t.description?.toLowerCase() || '').includes(filter.toLowerCase())
-    ) || [];
-
-    const handleEdit = (transaction: TransactionData) => {
-        setEditingTransaction(transaction);
-        setIsAddOpen(true);
+    const clearFilters = () => {
+        setWalletId('');
+        setType('');
+        setSearch('');
     };
-
-    const handleDeleteClick = (id: string, description: string) => {
-        setTransactionToDelete({ id, description });
-        setConfirmOpen(true);
-    };
-
-    const handleConfirmDelete = async () => {
-        if (!transactionToDelete) return;
-
-        try {
-            await axios.delete(`/api/transactions/${transactionToDelete.id}`);
-            queryClient.invalidateQueries({ queryKey: ['transactions'] });
-            queryClient.invalidateQueries({ queryKey: ['wallets'] });
-        } catch (error) {
-            console.error('Failed to delete transaction:', error);
-            // alert('Failed to delete transaction'); // Could use toast
-        }
-    };
-
-    const handleClose = () => {
-        setIsAddOpen(false);
-        setEditingTransaction(null);
-    };
-
 
     return (
-        <div className="space-y-6">
-            <div className="flex items-center justify-between">
-                <h2 className="text-3xl font-bold tracking-tight">Transactions</h2>
-                <button
-                    onClick={() => setIsAddOpen(true)}
-                    className="inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 bg-primary text-primary-foreground hover:bg-primary/90 h-10 px-4 py-2"
-                >
-                    <Plus className="mr-2 h-4 w-4" /> Add Transaction
-                </button>
-            </div>
+        <>
+            <PageHeader title="Transactions" description={list.items && `${list.total.toLocaleString('en-IN')} ${isFiltered ? 'found' : 'in total'}`}>
+                <Button className="max-lg:hidden" onClick={() => setDialog({ kind: 'add' })}><Plus aria-hidden /> Add transaction</Button>
+            </PageHeader>
 
-            <div className="flex items-center space-x-2">
-                <div className="relative flex-1 max-w-sm">
-                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                    <input
-                        type="text"
-                        placeholder="Search transactions..."
-                        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 pl-9 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                        value={filter}
-                        onChange={(e) => setFilter(e.target.value)}
-                    />
-                </div>
-                <button className="inline-flex items-center justify-center rounded-md text-sm font-medium border border-input bg-background hover:bg-accent hover:text-accent-foreground h-10 px-4 py-2">
-                    <Filter className="mr-2 h-4 w-4" /> Filter
-                </button>
-            </div>
+            <search className="mb-5 grid grid-cols-2 gap-2 md:grid-cols-[2fr_1fr_1fr]">
+                <InputGroup className="col-span-2 bg-card md:col-span-1">
+                    <InputGroupAddon><Search aria-hidden /></InputGroupAddon>
+                    <InputGroupInput type="search" aria-label="Search notes and categories" placeholder="Search notes and categories" maxLength={100} value={search} onChange={(e) => setSearch(e.target.value)} />
+                </InputGroup>
+                <NativeSelect aria-label="Wallet" value={walletId} onChange={(e) => setWalletId(e.target.value)}>
+                    <NativeSelectOption value="">All wallets</NativeSelectOption>
+                    {wallets?.map((w) => <NativeSelectOption key={w.id} value={w.id}>{w.name}</NativeSelectOption>)}
+                </NativeSelect>
+                <NativeSelect aria-label="Type" value={type} onChange={(e) => setType(e.target.value)}>
+                    <NativeSelectOption value="">All types</NativeSelectOption>
+                    <NativeSelectOption value="EXPENSE">Expenses</NativeSelectOption>
+                    <NativeSelectOption value="INCOME">Income</NativeSelectOption>
+                    <NativeSelectOption value="TRANSFER_OUT">Money sent</NativeSelectOption>
+                    <NativeSelectOption value="TRANSFER_IN">Money received</NativeSelectOption>
+                </NativeSelect>
+            </search>
 
-            <div className="rounded-md border border-border bg-card">
-                <div className="p-6">
-                    {isLoading ? (
-                        <div>Loading transactions...</div>
-                    ) : filteredTransactions.length === 0 ? (
-                        <div className="text-center py-10 text-muted-foreground">
-                            No transactions found.
-                        </div>
+            <QueryView query={list} data={list.items}>
+                {(items) => items.length === 0 ? (
+                    isFiltered ? (
+                        <EmptyState title="Nothing found" description="Try another word or remove a filter.">
+                            <Button variant="outline" onClick={clearFilters}>Clear filters</Button>
+                        </EmptyState>
                     ) : (
-                        <div className="relative w-full overflow-auto">
-                            <table className="w-full caption-bottom text-sm">
-                                <thead>
-                                    <tr className="border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted">
-                                        <th className="h-12 px-4 text-left align-middle font-medium text-muted-foreground">Date</th>
-                                        <th className="h-12 px-4 text-left align-middle font-medium text-muted-foreground">Description</th>
-                                        <th className="h-12 px-4 text-left align-middle font-medium text-muted-foreground">Type</th>
-                                        <th className="h-12 px-4 text-right align-middle font-medium text-muted-foreground">Amount</th>
-                                        <th className="h-12 px-4 text-right align-middle font-medium text-muted-foreground">Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {filteredTransactions.map((t) => (
-                                        <tr key={t.id} className="group border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted">
-                                            <td className="p-4 align-middle">{new Date(t.date).toLocaleDateString()}</td>
-                                            <td className="p-4 align-middle">{t.description || '-'}</td>
-                                            <td className="p-4 align-middle">
-                                                <span className={cn(
-                                                    "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
-                                                    t.type === 'INCOME' ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
-                                                )}>
-                                                    {t.type}
-                                                </span>
-                                            </td>
-                                            <td className={cn(
-                                                "p-4 align-middle text-right font-medium",
-                                                t.type === 'INCOME' ? "text-green-600" : ""
-                                            )}>
-                                                {t.type === 'INCOME' ? '+' : '-'}${parseFloat(t.amount).toFixed(2)}
-                                            </td>
-                                            <td className="p-4 align-middle text-right flex justify-end gap-1">
-                                                <button
-                                                    onClick={() => handleEdit(t)}
-                                                    className="opacity-0 group-hover:opacity-100 transition-opacity p-2 hover:bg-muted rounded-md text-muted-foreground hover:text-foreground"
-                                                    title="Edit"
-                                                >
-                                                    <Edit2 className="h-4 w-4" />
-                                                </button>
-                                                <button
-                                                    onClick={() => handleDeleteClick(t.id, t.description || '')}
-                                                    className="opacity-0 group-hover:opacity-100 transition-opacity p-2 hover:bg-destructive/10 rounded-md text-muted-foreground hover:text-destructive"
-                                                    title="Delete"
-                                                >
-                                                    <Trash2 className="h-4 w-4" />
-                                                </button>
-                                            </td>
-                                        </tr>
+                        <EmptyState icon={Receipt} title="No transactions yet" description="Record your first expense or income. It takes a few seconds.">
+                            <Button onClick={() => setDialog({ kind: 'add' })}>Add transaction</Button>
+                        </EmptyState>
+                    )
+                ) : (
+                    <div className={cn('space-y-5 transition-opacity', list.isPlaceholderData && 'opacity-60')} aria-busy={list.isPlaceholderData}>
+                        {days.map(({ day, items }) => (
+                            // Days off screen are not drawn until needed, which keeps a very long list smooth.
+                            <section key={day} className="[contain-intrinsic-size:auto_12rem] [content-visibility:auto]">
+                                <h2 className="mb-1.5 text-sm font-medium text-muted-foreground">{day}</h2>
+                                <ul className="divide-y rounded-xl border bg-card">
+                                    {items.map((t) => (
+                                        <TransactionRow key={t.id} transaction={t} wallet={wallets?.find((w) => w.id === t.walletId)}>
+                                            {/* Group payments can only be changed in the group, so they have no menu. */}
+                                            {t.sharedExpenseId || t.settlementId ? <span className="w-11 shrink-0 pointer-fine:w-9" /> : (
+                                                <RowMenu
+                                                    label={`Options for ${t.description || t.category || 'this transaction'}`}
+                                                    actions={[
+                                                        ...(t.type === 'INCOME' || t.type === 'EXPENSE' ? [{ name: 'Edit', icon: <Pencil />, onSelect: () => setDialog({ kind: 'edit', transaction: t }) }] : []),
+                                                        { name: 'Delete', icon: <Trash2 />, onSelect: () => setDialog({ kind: 'delete', transaction: t }), destructive: true },
+                                                    ]}
+                                                />
+                                            )}
+                                        </TransactionRow>
                                     ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
-                </div>
-            </div>
+                                </ul>
+                            </section>
+                        ))}
+                        {!list.isPlaceholderData && <LoadMore list={list} />}
+                    </div>
+                )}
+            </QueryView>
 
-            <AddTransactionDialog
-                isOpen={isAddOpen}
-                onClose={handleClose}
-                initialData={editingTransaction}
-            />
-
-            <ConfirmationDialog
-                isOpen={confirmOpen}
-                onClose={() => setConfirmOpen(false)}
-                onConfirm={handleConfirmDelete}
-                title="Delete Transaction"
-                message={`Are you sure you want to delete "${transactionToDelete?.description || 'this transaction'}"? This will revert the balance effect on your wallet.`}
-                confirmText="Delete"
-                variant="danger"
-            />
-        </div>
+            {dialog?.kind === 'add' && <AddTransactionDialog walletId={walletId || undefined} onClose={() => setDialog(null)} />}
+            {dialog?.kind === 'edit' && <AddTransactionDialog transaction={dialog.transaction} onClose={() => setDialog(null)} />}
+            {dialog?.kind === 'delete' && (
+                <ConfirmationDialog
+                    title="Delete this transaction?"
+                    message={`${dialog.transaction.description || dialog.transaction.category || 'This transaction'}, ${formatMoney(dialog.transaction.amount, wallets?.find((w) => w.id === dialog.transaction.walletId)?.currency)}. Your wallet balance will be corrected.`}
+                    confirmText="Delete"
+                    successMessage="Transaction deleted"
+                    mutation={remove}
+                    variables={dialog.transaction.id}
+                    onClose={() => setDialog(null)}
+                />
+            )}
+        </>
     );
 }

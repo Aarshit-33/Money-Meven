@@ -1,173 +1,104 @@
-import { useQuery } from '@tanstack/react-query';
-import axios from 'axios';
-import { Wallet, ArrowUpRight, ArrowDownRight, DollarSign, Activity } from 'lucide-react';
-import { cn } from '../../lib/utils'; // Keep utility usage
-
-interface WalletData {
-    id: string;
-    name: string;
-    balance: string; // Decimal comes as string
-    type: string;
-}
-
-interface TransactionData {
-    id: string;
-    amount: string;
-    type: 'INCOME' | 'EXPENSE' | 'TRANSFER_IN' | 'TRANSFER_OUT';
-    description?: string;
-    category?: string;
-    date: string;
-}
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ChevronRight, HandCoins, Receipt, Wallet as WalletIcon } from 'lucide-react';
+import { useReport } from '@/api/reports';
+import { usePendingSettlements } from '@/api/settlements';
+import { useRecentTransactions } from '@/api/transactions';
+import { useWallets } from '@/api/wallets';
+import { PageHeader, SectionTitle } from '@/components/page-header';
+import { EmptyState, QueryView } from '@/components/states';
+import { TransactionRow } from '@/components/transactions/TransactionRow';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import AddWalletDialog from '@/components/wallets/AddWalletDialog';
+import { WalletCard } from '@/components/wallets/WalletCard';
+import { useUser } from '@/context/AuthContext';
+import { totalsByCurrency } from '@/lib/currency';
+import { formatMoney, personName } from '@/lib/format';
+import type { Wallet } from '@/types';
 
 export default function DashboardPage() {
-    // Fetch Wallets
-    const { data: wallets, isLoading: walletsLoading } = useQuery<WalletData[]>({
-        queryKey: ['wallets'],
-        queryFn: async () => {
-            const res = await axios.get('/api/wallets');
-            return res.data;
-        },
-    });
-
-    // Fetch Transactions (All for now, ideally limit 5 from backend)
-    const { data: transactions, isLoading: transactionsLoading } = useQuery<TransactionData[]>({
-        queryKey: ['transactions'],
-        queryFn: async () => {
-            const res = await axios.get('/api/transactions');
-            return res.data;
-        },
-    });
-
-    // Calculations
-    const totalBalance = wallets?.reduce((acc, w) => acc + parseFloat(w.balance), 0) || 0;
-
-    const currentMonth = new Date().getMonth();
-    const monthlySpend = transactions
-        ?.filter(t => {
-            const d = new Date(t.date);
-            return d.getMonth() === currentMonth && t.type === 'EXPENSE';
-        })
-        .reduce((acc, t) => acc + parseFloat(t.amount), 0) || 0;
-
-    const monthlyIncome = transactions
-        ?.filter(t => {
-            const d = new Date(t.date);
-            return d.getMonth() === currentMonth && t.type === 'INCOME';
-        })
-        .reduce((acc, t) => acc + parseFloat(t.amount), 0) || 0;
-
-    const recentTransactions = transactions?.slice(0, 5) || [];
-
-    if (walletsLoading || transactionsLoading) {
-        return <div className="p-10">Loading Dashboard...</div>;
-    }
+    const user = useUser();
+    const wallets = useWallets();
+    const [addingWallet, setAddingWallet] = useState(false);
 
     return (
-        <div className="space-y-6">
-            <div className="flex items-center justify-between">
-                <h2 className="text-3xl font-bold tracking-tight">Dashboard</h2>
-            </div>
-
-            {/* Summary Cards */}
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                <div className="p-6 bg-card rounded-xl border shadow-sm">
-                    <div className="flex items-center justify-between space-y-0 pb-2">
-                        <h3 className="text-sm font-medium text-muted-foreground">Total Balance</h3>
-                        <DollarSign className="h-4 w-4 text-muted-foreground" />
+        <>
+            <PageHeader title={`Hello, ${personName(user).split(' ')[0]}`} />
+            <PendingNotice />
+            <QueryView query={wallets} data={wallets.data} loading={<Skeleton className="h-40 rounded-2xl" />}>
+                {(list) => list.length === 0 ? (
+                    <EmptyState icon={WalletIcon} title="Start with your first wallet" description="Add your bank account, UPI or cash. Then every expense and income updates its balance.">
+                        <Button size="lg" onClick={() => setAddingWallet(true)}>Add a wallet</Button>
+                    </EmptyState>
+                ) : (
+                    <div className="space-y-7">
+                        <Overview wallets={list} />
+                        <RecentTransactions wallets={list} />
+                        <section>
+                            <SectionTitle action={<Button variant="ghost" size="sm" asChild><Link to="/wallets">See all</Link></Button>}>Wallets</SectionTitle>
+                            <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                {list.slice(0, 3).map((wallet) => <WalletCard key={wallet.id} wallet={wallet} />)}
+                            </ul>
+                        </section>
                     </div>
-                    <div className="text-2xl font-bold">${totalBalance.toFixed(2)}</div>
-                </div>
+                )}
+            </QueryView>
+            {addingWallet && <AddWalletDialog onClose={() => setAddingWallet(false)} />}
+        </>
+    );
+}
 
-                <div className="p-6 bg-card rounded-xl border shadow-sm">
-                    <div className="flex items-center justify-between space-y-0 pb-2">
-                        <h3 className="text-sm font-medium text-muted-foreground">Monthly Spend</h3>
-                        <ArrowDownRight className="h-4 w-4 text-destructive" />
-                    </div>
-                    <div className="text-2xl font-bold text-destructive">-${monthlySpend.toFixed(2)}</div>
-                </div>
+function PendingNotice() {
+    const user = useUser();
+    const waiting = usePendingSettlements().data?.filter((s) => s.payee.user.id === user.id) ?? [];
+    if (waiting.length === 0) return null;
+    return (
+        <Link to="/settlements" className="mb-5 flex min-h-12 items-center gap-3 rounded-xl bg-accent px-4 py-3 text-sm font-medium text-accent-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+            <HandCoins className="size-5 shrink-0" aria-hidden />
+            <span className="flex-1">
+                {waiting.length === 1 ? `${personName(waiting[0].payer.user)} says they paid you. Is that right?` : `${waiting.length} payments are waiting for your answer`}
+            </span>
+            <ChevronRight className="size-5 shrink-0" aria-hidden />
+        </Link>
+    );
+}
 
-                <div className="p-6 bg-card rounded-xl border shadow-sm">
-                    <div className="flex items-center justify-between space-y-0 pb-2">
-                        <h3 className="text-sm font-medium text-muted-foreground">Monthly Income</h3>
-                        <ArrowUpRight className="h-4 w-4 text-green-500" />
-                    </div>
-                    <div className="text-2xl font-bold text-green-500">+${monthlyIncome.toFixed(2)}</div>
-                </div>
+function Overview({ wallets }: { wallets: Wallet[] }) {
+    const [main, ...others] = totalsByCurrency(wallets);
+    const month = useReport(1, main.currency).data?.months.at(-1);
 
-                <div className="p-6 bg-card rounded-xl border shadow-sm">
-                    <div className="flex items-center justify-between space-y-0 pb-2">
-                        <h3 className="text-sm font-medium text-muted-foreground">Active Wallets</h3>
-                        <Wallet className="h-4 w-4 text-muted-foreground" />
+    return (
+        <section aria-label="Overview" className="rounded-2xl bg-primary p-5 text-primary-foreground">
+            <h2 className="text-sm">Total balance</h2>
+            <p className="mt-1 text-3xl font-semibold tracking-tight tabular-nums wrap-anywhere sm:text-4xl">{formatMoney(main.total, main.currency)}</p>
+            {others.map(({ currency, total }) => <p key={currency} className="mt-1 text-lg font-medium tabular-nums">{formatMoney(total, currency)}</p>)}
+            <dl className="mt-5 grid grid-cols-2 gap-4 border-t border-white/20 pt-4">
+                {([['Money in this month', month?.income], ['Money out this month', month?.expense]] as const).map(([label, amount]) => (
+                    <div key={label}>
+                        <dt className="text-sm">{label}</dt>
+                        <dd className="mt-0.5 text-lg font-semibold tabular-nums wrap-anywhere">{amount === undefined ? '…' : formatMoney(amount, main.currency)}</dd>
                     </div>
-                    <div className="text-2xl font-bold">{wallets?.length || 0}</div>
-                </div>
-            </div>
+                ))}
+            </dl>
+        </section>
+    );
+}
 
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-7">
-                {/* Recent Activity */}
-                <div className="col-span-4 bg-card rounded-xl border shadow-sm">
-                    <div className="p-6">
-                        <div className="flex items-center justify-between">
-                            <h3 className="font-semibold text-lg">Recent Transactions</h3>
-                            <Activity className="h-4 w-4 text-muted-foreground" />
-                        </div>
-                        <div className="mt-4 space-y-4">
-                            {recentTransactions.length === 0 ? (
-                                <p className="text-sm text-muted-foreground">No transactions yet.</p>
-                            ) : (
-                                recentTransactions.map((t) => (
-                                    <div key={t.id} className="flex items-center justify-between border-b border-border pb-2 last:border-0 last:pb-0">
-                                        <div className="flex items-center gap-4">
-                                            <div className={cn(
-                                                "h-9 w-9 rounded-full flex items-center justify-center border",
-                                                t.type === 'INCOME' ? "bg-green-100 border-green-200 text-green-700" : "bg-red-100 border-red-200 text-red-700"
-                                            )}>
-                                                {t.type === 'INCOME' ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
-                                            </div>
-                                            <div>
-                                                <p className="text-sm font-medium leading-none">{t.description || t.type}</p>
-                                                <p className="text-xs text-muted-foreground">{new Date(t.date).toLocaleDateString()}</p>
-                                            </div>
-                                        </div>
-                                        <div className={cn(
-                                            "font-semibold",
-                                            t.type === 'INCOME' ? "text-green-600" : "text-foreground"
-                                        )}>
-                                            {t.type === 'INCOME' ? '+' : '-'}${parseFloat(t.amount).toFixed(2)}
-                                        </div>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </div>
-                </div>
-
-                {/* Wallets List (Quick View) */}
-                <div className="col-span-3 bg-card rounded-xl border shadow-sm">
-                    <div className="p-6">
-                        <h3 className="font-semibold text-lg mb-4">My Wallets</h3>
-                        <div className="space-y-4">
-                            {wallets?.slice(0, 3).map((w) => (
-                                <div key={w.id} className="flex items-center justify-between p-3 rounded-lg border border-border bg-secondary/20">
-                                    <div className="flex items-center gap-3">
-                                        <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center text-primary">
-                                            <Wallet className="h-4 w-4" />
-                                        </div>
-                                        <div>
-                                            <p className="text-sm font-medium">{w.name}</p>
-                                            <p className="text-xs text-muted-foreground capitalize">{w.type.toLowerCase()}</p>
-                                        </div>
-                                    </div>
-                                    <div className="font-bold">
-                                        ${parseFloat(w.balance).toFixed(2)}
-                                    </div>
-                                </div>
-                            ))}
-                            {(!wallets || wallets.length === 0) && <p className="text-sm text-muted-foreground">No wallets found.</p>}
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
+function RecentTransactions({ wallets }: { wallets: Wallet[] }) {
+    const recent = useRecentTransactions(5);
+    return (
+        <section>
+            <SectionTitle action={<Button variant="ghost" size="sm" asChild><Link to="/transactions">See all</Link></Button>}>Recent transactions</SectionTitle>
+            <QueryView query={recent} data={recent.data}>
+                {(items) => items.length === 0 ? (
+                    <EmptyState icon={Receipt} title="No transactions yet" description="Use Add transaction to record your first expense or income." />
+                ) : (
+                    <ul className="divide-y rounded-xl bg-card ring-1 ring-border">
+                        {items.map((t) => <TransactionRow key={t.id} transaction={t} wallet={wallets.find((w) => w.id === t.walletId)} />)}
+                    </ul>
+                )}
+            </QueryView>
+        </section>
     );
 }
