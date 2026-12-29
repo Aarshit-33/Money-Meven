@@ -1,22 +1,27 @@
-import { Test, TestingModule } from '@nestjs/testing';
+import { Test } from '@nestjs/testing';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { PrismaService } from './prisma/prisma.service';
 
-describe('AppController', () => {
-  let appController: AppController;
+describe('GET /health', () => {
+  const queryRaw = jest.fn();
+  let controller: AppController;
 
   beforeEach(async () => {
-    const app: TestingModule = await Test.createTestingModule({
+    const moduleRef = await Test.createTestingModule({
       controllers: [AppController],
-      providers: [AppService],
+      providers: [AppService, { provide: PrismaService, useValue: { $queryRaw: queryRaw } }],
     }).compile();
-
-    appController = app.get<AppController>(AppController);
+    controller = moduleRef.get(AppController);
   });
 
-  describe('root', () => {
-    it('should return "Hello World!"', () => {
-      expect(appController.getHello()).toBe('Hello World!');
-    });
+  it('is ok when the database answers', async () => {
+    queryRaw.mockResolvedValue([]);
+    await expect(controller.getHealth()).resolves.toEqual({ status: 'ok' });
+  });
+
+  it('fails when the database does not answer', async () => {
+    queryRaw.mockRejectedValue(new Error('no connection'));
+    await expect(controller.getHealth()).rejects.toThrow('no connection');
   });
 });

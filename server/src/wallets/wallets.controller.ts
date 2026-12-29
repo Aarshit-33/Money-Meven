@@ -2,7 +2,7 @@ import { Controller, Get, Post, Body, UseGuards, Request, Param } from '@nestjs/
 import { Request as ExpressRequest } from 'express';
 import { WalletsService } from './wallets.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { Prisma } from '@prisma/client';
+import { CreateWalletDto } from './dto/create-wallet.dto';
 
 @UseGuards(JwtAuthGuard)
 @Controller('wallets')
@@ -10,7 +10,7 @@ export class WalletsController {
     constructor(private readonly walletsService: WalletsService) { }
 
     @Post()
-    create(@Request() req: ExpressRequest & { user: { userId: string } }, @Body() data: Prisma.WalletCreateWithoutUserInput) {
+    create(@Request() req: ExpressRequest & { user: { userId: string } }, @Body() data: CreateWalletDto) {
         return this.walletsService.create(req.user.userId, data);
     }
 

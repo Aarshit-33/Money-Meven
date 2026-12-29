@@ -1,15 +1,26 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { SettlementStatus } from '@prisma/client';
+import { Prisma, Settlement } from '@prisma/client';
+import { balanceEffect, changeBalance, checkWalletOwner, lockWallets } from '../wallets/wallet-balance';
+import { calculateBalances, suggestPayments } from './balances';
+import { CreateSettlementDto, SettlementQueryDto, UpdateSettlementDto } from './dto/settlement.dto';
+
+/** The payer's choice of wallet is private, so it is never sent to anyone else in the group. */
+function withoutWallet<T extends Settlement>(settlement: T): Omit<T, 'payerWalletId'> {
+    const copy: Partial<T> = { ...settlement };
+    delete copy.payerWalletId;
+    return copy as Omit<T, 'payerWalletId'>;
+}
 
 @Injectable()
 export class SettlementsService {
     constructor(private prisma: PrismaService) { }
 
-    async create(userId: string, data: { ledgerId: string; payeeId: string; amount: number }) {
+    async create(userId: string, data: CreateSettlementDto) {
         // 1. Verify Membership
         const payer = await this.prisma.ledgerMember.findUnique({
-            where: { ledgerId_userId: { ledgerId: data.ledgerId, userId } }
+            where: { ledgerId_userId: { ledgerId: data.ledgerId, userId } },
+            include: { ledger: true }
         });
         if (!payer) throw new ForbiddenException('You are not a member of this group');
 
@@ -25,62 +36,58 @@ export class SettlementsService {
             throw new BadRequestException('Cannot settle with yourself');
         }
 
+        if (data.walletId !== undefined) {
+            await checkWalletOwner(this.prisma, data.walletId, userId, payer.ledger.currency);
+        }
+
         // 3. Create Settlement
-        return this.prisma.settlement.create({
+        const settlement = await this.prisma.settlement.create({
             data: {
                 ledgerId: data.ledgerId,
                 payerId: payer.id,
                 payeeId: data.payeeId,
                 amount: data.amount,
                 status: 'PENDING',
+                payerWalletId: data.walletId,
             }
         });
+        return withoutWallet(settlement);
     }
 
-    async findAll(userId: string, ledgerId?: string) {
+    async findAll(userId: string, { ledgerId, status, limit, offset }: SettlementQueryDto) {
         if (ledgerId) {
             // Verify access
             const member = await this.prisma.ledgerMember.findUnique({
                 where: { ledgerId_userId: { ledgerId, userId } }
             });
             if (!member) throw new ForbiddenException('Access denied');
-
-            return this.prisma.settlement.findMany({
-                where: { ledgerId },
-                include: {
-                    ledger: { select: { name: true } },
-                    payer: { include: { user: { select: { name: true } } } },
-                    payee: { include: { user: { select: { name: true } } } }
-                },
-                orderBy: { createdAt: 'desc' }
-            });
         }
 
-        // Global view: settlements where user is payer or payee
-        // We need to fetch the LedgerMember IDs for this user first or join?
-        // Easier to find settlements where payer.userId = userId OR payee.userId = userId.
-        // But schema links to LedgerMember.
-
-        return this.prisma.settlement.findMany({
-            where: {
-                OR: [
-                    { payer: { userId } },
-                    { payee: { userId } }
-                ]
-            },
-            include: {
-                ledger: { select: { name: true } },
-                payer: { include: { user: { select: { name: true } } } },
-                payee: { include: { user: { select: { name: true } } } }
-            },
-            orderBy: { createdAt: 'desc' }
-        });
+        const where: Prisma.SettlementWhereInput = ledgerId
+            ? { ledgerId, status }
+            : { status, OR: [{ payer: { userId } }, { payee: { userId } }] };
+        const [items, total] = await Promise.all([
+            this.prisma.settlement.findMany({
+                where,
+                include: {
+                    ledger: { select: { name: true, currency: true } },
+                    payer: { include: { user: { select: { id: true, name: true, username: true } } } },
+                    payee: { include: { user: { select: { id: true, name: true, username: true } } } }
+                },
+                // The id settles ties, so no row is repeated or skipped between pages.
+                orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+                take: limit,
+                skip: offset
+            }),
+            this.prisma.settlement.count({ where })
+        ]);
+        return { items: items.map(withoutWallet), total };
     }
 
-    async updateStatus(userId: string, id: string, status: SettlementStatus) {
+    async updateStatus(userId: string, id: string, { status, walletId }: UpdateSettlementDto) {
         const settlement = await this.prisma.settlement.findUnique({
             where: { id },
-            include: { payee: true }
+            include: { payee: true, ledger: true }
         });
 
         if (!settlement) throw new NotFoundException('Settlement not found');
@@ -90,10 +97,45 @@ export class SettlementsService {
             throw new ForbiddenException('Only the payee can update the settlement status');
         }
 
-        return this.prisma.settlement.update({
-            where: { id },
-            data: { status }
+        if (walletId !== undefined) {
+            if (status !== 'APPROVED') throw new BadRequestException('A wallet is only needed when approving');
+            await checkWalletOwner(this.prisma, walletId, userId, settlement.ledger.currency);
+        }
+
+        // The answer and both wallet changes are saved together or not at all.
+        return this.prisma.$transaction(async (tx) => {
+            // Only a pending settlement can be answered, and only once, even if two answers arrive together.
+            const { count } = await tx.settlement.updateMany({
+                where: { id, status: 'PENDING' },
+                data: { status }
+            });
+            if (count === 0) throw new ConflictException('This settlement has already been answered');
+
+            const answered = await tx.settlement.findUniqueOrThrow({ where: { id } });
+            if (status === 'APPROVED') {
+                await this.moveMoney(tx, answered, walletId);
+            }
+            return withoutWallet(answered);
         });
+    }
+
+    /**
+     * Takes the money out of the payer's wallet and puts it into the payee's.
+     * Each side is optional. They are transfers, so reports don't count them as spending or income.
+     */
+    private async moveMoney(tx: Prisma.TransactionClient, settlement: Settlement, payeeWalletId?: string) {
+        const sides = [
+            { walletId: settlement.payerWalletId, type: 'TRANSFER_OUT' as const, description: 'Settlement paid' },
+            { walletId: payeeWalletId, type: 'TRANSFER_IN' as const, description: 'Settlement received' }
+        ].flatMap(({ walletId, ...side }) => (walletId ? [{ walletId, ...side }] : []));
+
+        await lockWallets(tx, sides.map(side => side.walletId));
+        for (const side of sides) {
+            await changeBalance(tx, side.walletId, balanceEffect(side.type, settlement.amount));
+            await tx.walletTransaction.create({
+                data: { ...side, amount: settlement.amount, settlementId: settlement.id }
+            });
+        }
     }
 
     async getBalances(userId: string, ledgerId: string) {
@@ -108,100 +150,32 @@ export class SettlementsService {
         const userMember = ledger.members.find(m => m.userId === userId);
         if (!userMember) throw new ForbiddenException('Access denied');
 
-        const balances = new Map<string, number>();
-        const memberInfo = new Map<string, any>();
+        const [expenses, settlements] = await Promise.all([
+            this.prisma.sharedExpense.findMany({
+                where: { ledgerId, deletedAt: null },
+                include: { splits: true }
+            }),
+            this.prisma.settlement.findMany({
+                where: { ledgerId, status: 'APPROVED' } // Only count approved settlements
+            })
+        ]);
 
-        // Initialize balances
-        ledger.members.forEach(m => {
-            balances.set(m.id, 0);
-            memberInfo.set(m.id, m.user);
-        });
+        const balances = calculateBalances(ledger.members.map(m => m.id), expenses, settlements);
+        const users = new Map(ledger.members.map(m => [m.id, m.user]));
 
-        // 1. Process Expenses
-        const expenses = await this.prisma.sharedExpense.findMany({
-            where: {
-                ledgerId,
-                deletedAt: null
-            },
-            include: { splits: true }
-        });
-
-        for (const expense of expenses) {
-            // Payer gets credit for full amount
-            const currentPayerBalance = balances.get(expense.payerId) || 0;
-            balances.set(expense.payerId, currentPayerBalance + Number(expense.amount));
-
-            // Subtract splits
-            for (const split of expense.splits) {
-                const currentMemberBalance = balances.get(split.memberId) || 0;
-                balances.set(split.memberId, currentMemberBalance - Number(split.amountOwed));
-            }
-        }
-
-        // 2. Process Settlements
-        const settlements = await this.prisma.settlement.findMany({
-            where: { ledgerId, status: 'APPROVED' } // Only count approved settlements
-        });
-
-        for (const settlement of settlements) {
-            // Payer (Debtor) pays money -> Debt reduces -> Balance increases (moves towards 0 or positive)
-            const payerBal = balances.get(settlement.payerId) || 0;
-            balances.set(settlement.payerId, payerBal + Number(settlement.amount));
-
-            // Payee (Creditor) receives money -> Credit reduces -> Balance decreases (moves towards 0)
-            const payeeBal = balances.get(settlement.payeeId) || 0;
-            balances.set(settlement.payeeId, payeeBal - Number(settlement.amount));
-        }
-
-        // 3. Calculate Suggested Payments (Debt Simplification)
-        const debtors: { id: string; amount: number }[] = [];
-        const creditors: { id: string; amount: number }[] = [];
-
-        balances.forEach((amount, memberId) => {
-            if (amount < -0.01) debtors.push({ id: memberId, amount });
-            if (amount > 0.01) creditors.push({ id: memberId, amount });
-        });
-
-        // Sort by amount magnitude (descending) to optimize match-making
-        debtors.sort((a, b) => a.amount - b.amount);    // Start with biggest debtor (most negative)
-        creditors.sort((a, b) => b.amount - a.amount);  // Start with biggest creditor (most positive)
-
-        const suggestedPayments: { fromId: string; toId: string; amount: number; fromUser: any; toUser: any }[] = [];
-
-        let i = 0; // debtor index
-        let j = 0; // creditor index
-
-        while (i < debtors.length && j < creditors.length) {
-            const debtor = debtors[i];
-            const creditor = creditors[j];
-
-            // The amount that can be settled is the minimum of what debtor owes and what creditor is owed
-            const amountToSettle = Math.min(Math.abs(debtor.amount), creditor.amount);
-
-            // Record payment
-            suggestedPayments.push({
-                fromId: debtor.id,
-                toId: creditor.id,
-                amount: Number(amountToSettle.toFixed(2)),
-                fromUser: memberInfo.get(debtor.id),
-                toUser: memberInfo.get(creditor.id)
-            });
-
-            // Update remaining amounts
-            debtor.amount += amountToSettle;
-            creditor.amount -= amountToSettle;
-
-            // If settled (close to 0), move to next person
-            if (Math.abs(debtor.amount) < 0.01) i++;
-            if (Math.abs(creditor.amount) < 0.01) j++;
-        }
-
-        const balanceList = Array.from(balances.entries()).map(([memberId, amount]) => ({
-            memberId,
-            user: memberInfo.get(memberId),
-            amount
-        }));
-
-        return { balances: balanceList, suggestedPayments };
+        return {
+            balances: [...balances].map(([memberId, cents]) => ({
+                memberId,
+                user: users.get(memberId),
+                amount: cents / 100
+            })),
+            suggestedPayments: suggestPayments(balances).map(p => ({
+                fromId: p.fromId,
+                toId: p.toId,
+                amount: p.cents / 100,
+                fromUser: users.get(p.fromId),
+                toUser: users.get(p.toId)
+            }))
+        };
     }
 }

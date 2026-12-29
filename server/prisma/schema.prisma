@@ -15,19 +15,20 @@ datasource db {
 // -----------------------------------------------------------------------------
 
 model User {
-  id             String    @id @default(uuid())
-  email          String    @unique
-  username       String    @unique
-  passwordHash   String
-  name           String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id           String   @id @default(uuid())
+  email        String   @unique
+  username     String   @unique
+  passwordHash String
+  name         String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  wallets        Wallet[]
+  wallets           Wallet[]
   ledgerMemberships LedgerMember[]
-  
+  createdExpenses   SharedExpense[]
+
   // Audits
-  actions        AuditLog[]
+  actions AuditLog[]
 
   @@map("users")
 }
@@ -40,21 +41,24 @@ enum WalletType {
   CASH
   BANK
   UPI
+  CREDIT_CARD
 }
 
 model Wallet {
-  id          String     @id @default(uuid())
-  userId      String
-  user        User       @relation(fields: [userId], references: [id])
-  name        String
-  type        WalletType
-  currency    String     @default("INR")
-  balance     Decimal    @default(0.00) @db.Decimal(15, 2)
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  id        String     @id @default(uuid())
+  userId    String
+  user      User       @relation(fields: [userId], references: [id])
+  name      String
+  type      WalletType
+  currency  String     @default("INR")
+  balance   Decimal    @default(0.00) @db.Decimal(15, 2)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
 
-  transactions WalletTransaction[]
+  transactions    WalletTransaction[]
+  settlementsPaid Settlement[]
 
+  @@index([userId])
   @@map("wallets")
 }
 
@@ -74,14 +78,22 @@ model WalletTransaction {
   category    String?
   description String?
   date        DateTime        @default(now())
-  
-  // Link to shared expense if applicable (optional)
-  sharedExpenseId String? // Loose coupling for now to avoid cycles
 
-  createdAt   DateTime        @default(now())
-  deletedAt   DateTime?
-  // No update - transactions are immutable in logic, reversals used for corrections
+  // Set when this is the payment for a group expense. It then changes only through that expense.
+  sharedExpenseId String?
+  sharedExpense   SharedExpense? @relation(fields: [sharedExpenseId], references: [id], onDelete: Restrict)
+  // Set when this is one side of a settlement between two group members.
+  settlementId    String?
+  settlement      Settlement?    @relation(fields: [settlementId], references: [id], onDelete: Restrict)
 
+  createdAt DateTime  @default(now())
+  deletedAt DateTime?
+  // Edits and deletes correct the wallet balance in the same database transaction.
+  // Deleting only sets deletedAt, so the history is kept.
+
+  @@index([walletId, date])
+  @@index([sharedExpenseId])
+  @@index([settlementId])
   @@map("wallet_transactions")
 }
 
@@ -102,13 +114,13 @@ enum LedgerStatus {
 }
 
 model GroupLedger {
-  id          String       @id @default(uuid())
-  name        String
-  type        LedgerType
-  status      LedgerStatus @default(ACTIVE)
-  currency    String       @default("INR")
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  id        String       @id @default(uuid())
+  name      String
+  type      LedgerType
+  status    LedgerStatus @default(ACTIVE)
+  currency  String       @default("INR")
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
 
   members     LedgerMember[]
   expenses    SharedExpense[]
@@ -123,22 +135,23 @@ enum MemberRole {
 }
 
 model LedgerMember {
-  id          String      @id @default(uuid())
-  ledgerId    String
-  ledger      GroupLedger @relation(fields: [ledgerId], references: [id])
-  userId      String
-  user        User        @relation(fields: [userId], references: [id])
-  role        MemberRole  @default(MEMBER)
-  joinedAt    DateTime    @default(now())
+  id       String      @id @default(uuid())
+  ledgerId String
+  ledger   GroupLedger @relation(fields: [ledgerId], references: [id])
+  userId   String
+  user     User        @relation(fields: [userId], references: [id])
+  role     MemberRole  @default(MEMBER)
+  joinedAt DateTime    @default(now())
 
   // Relations for splits and settlements
-  paidExpenses SharedExpense[] @relation("Payer")
+  paidExpenses  SharedExpense[] @relation("Payer")
   expenseSplits ExpenseSplit[]
-  
-  settlementsPaid Settlement[] @relation("SettlementPayer")
+
+  settlementsPaid     Settlement[] @relation("SettlementPayer")
   settlementsReceived Settlement[] @relation("SettlementReceiver")
 
   @@unique([ledgerId, userId])
+  @@index([userId])
   @@map("ledger_members")
 }
 
@@ -147,38 +160,43 @@ model LedgerMember {
 // -----------------------------------------------------------------------------
 
 model SharedExpense {
-  id          String        @id @default(uuid())
-  ledgerId    String
-  ledger      GroupLedger   @relation(fields: [ledgerId], references: [id])
-  payerId     String
-  payer       LedgerMember  @relation("Payer", fields: [payerId], references: [id])
-  
-  amount      Decimal       @db.Decimal(15, 2)
+  id       String       @id @default(uuid())
+  ledgerId String
+  ledger   GroupLedger  @relation(fields: [ledgerId], references: [id])
+  payerId  String
+  payer    LedgerMember @relation("Payer", fields: [payerId], references: [id])
+
+  amount      Decimal  @db.Decimal(15, 2)
   description String
   category    String?
-  date        DateTime      @default(now())
-  attachment  String?       // URL to bill image
-  
-  createdById String        // ID of user who created this entry
+  date        DateTime @default(now())
+  attachment  String? // URL to bill image
+
+  // The user who added this expense. Only they can edit or delete it.
+  createdById String
+  createdBy   User      @relation(fields: [createdById], references: [id])
   deletedAt   DateTime?
 
-  splits      ExpenseSplit[]
+  splits             ExpenseSplit[]
+  walletTransactions WalletTransaction[]
 
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
+  @@index([ledgerId, date])
   @@map("shared_expenses")
 }
 
 model ExpenseSplit {
-  id          String        @id @default(uuid())
-  expenseId   String
-  expense     SharedExpense @relation(fields: [expenseId], references: [id])
-  memberId    String
-  member      LedgerMember  @relation(fields: [memberId], references: [id])
-  
-  amountOwed  Decimal       @db.Decimal(15, 2) // The amount this person owes for this expense
+  id        String        @id @default(uuid())
+  expenseId String
+  expense   SharedExpense @relation(fields: [expenseId], references: [id])
+  memberId  String
+  member    LedgerMember  @relation(fields: [memberId], references: [id])
 
+  amountOwed Decimal @db.Decimal(15, 2) // The amount this person owes for this expense
+
+  @@index([expenseId])
   @@map("expense_splits")
 }
 
@@ -189,22 +207,30 @@ enum SettlementStatus {
 }
 
 model Settlement {
-  id          String           @id @default(uuid())
-  ledgerId    String
-  ledger      GroupLedger      @relation(fields: [ledgerId], references: [id])
-  
-  payerId     String
-  payer       LedgerMember     @relation("SettlementPayer", fields: [payerId], references: [id])
-  
-  payeeId     String
-  payee       LedgerMember     @relation("SettlementReceiver", fields: [payeeId], references: [id])
+  id       String      @id @default(uuid())
+  ledgerId String
+  ledger   GroupLedger @relation(fields: [ledgerId], references: [id])
 
-  amount      Decimal          @db.Decimal(15, 2)
-  status      SettlementStatus @default(PENDING)
-  
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
+  payerId String
+  payer   LedgerMember @relation("SettlementPayer", fields: [payerId], references: [id])
 
+  payeeId String
+  payee   LedgerMember @relation("SettlementReceiver", fields: [payeeId], references: [id])
+
+  amount Decimal          @db.Decimal(15, 2)
+  status SettlementStatus @default(PENDING)
+
+  // The wallet the payer pays from. Private to the payer. Charged only when the payee approves.
+  payerWalletId      String?
+  payerWallet        Wallet?             @relation(fields: [payerWalletId], references: [id], onDelete: Restrict)
+  walletTransactions WalletTransaction[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ledgerId])
+  @@index([payerId])
+  @@index([payeeId])
   @@map("settlements")
 }
 
@@ -213,14 +239,14 @@ model Settlement {
 // -----------------------------------------------------------------------------
 
 model AuditLog {
-  id          String   @id @default(uuid())
-  userId      String?
-  user        User?    @relation(fields: [userId], references: [id])
-  action      String   // e.g. "CREATE_TRANSACTION", "APPROVE_SETTLEMENT"
-  resourceId  String?
-  details     Json?
-  ipAddress   String?
-  timestamp   DateTime @default(now())
+  id         String   @id @default(uuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String // e.g. "CREATE_TRANSACTION", "APPROVE_SETTLEMENT"
+  resourceId String?
+  details    Json?
+  ipAddress  String?
+  timestamp  DateTime @default(now())
 
   @@map("audit_logs")
 }

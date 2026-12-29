@@ -1,17 +1,24 @@
-import { Injectable, ConflictException } from '@nestjs/common';
+import { BadRequestException, Injectable, ConflictException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto } from './dto/create-user.dto';
+import { ChangePasswordDto, UpdateProfileDto } from './dto/update-user.dto';
 import * as bcrypt from 'bcrypt';
 import { User } from '@prisma/client';
+
+/** A user without the password hash. The only shape that may be sent to a client. */
+export type SafeUser = Omit<User, 'passwordHash'>;
+
+export function withoutPassword(user: User): SafeUser {
+    const { id, email, username, name, createdAt, updatedAt } = user;
+    return { id, email, username, name, createdAt, updatedAt };
+}
 
 @Injectable()
 export class UsersService {
     constructor(private prisma: PrismaService) { }
 
-    async create(data: CreateUserDto): Promise<User> {
-        const existing = await this.prisma.user.findUnique({
-            where: { email: data.email },
-        });
+    async create(data: CreateUserDto): Promise<SafeUser> {
+        const existing = await this.findByEmail(data.email);
         if (existing) {
             throw new ConflictException('User already exists');
         }
@@ -26,7 +33,7 @@ export class UsersService {
         const salt = await bcrypt.genSalt();
         const passwordHash = await bcrypt.hash(data.password, salt);
 
-        return this.prisma.user.create({
+        const user = await this.prisma.user.create({
             data: {
                 email: data.email,
                 username: data.username,
@@ -34,13 +41,37 @@ export class UsersService {
                 passwordHash,
             },
         });
+        return withoutPassword(user);
     }
 
+    async getProfile(userId: string): Promise<SafeUser> {
+        return withoutPassword(await this.findById(userId));
+    }
 
+    async updateProfile(userId: string, data: UpdateProfileDto): Promise<SafeUser> {
+        await this.findById(userId);
+        return withoutPassword(await this.prisma.user.update({ where: { id: userId }, data: { name: data.name } }));
+    }
+
+    async changePassword(userId: string, data: ChangePasswordDto): Promise<void> {
+        const user = await this.findById(userId);
+        // 400 and not 401: the user is logged in, only the typed password is wrong.
+        if (!(await bcrypt.compare(data.currentPassword, user.passwordHash))) {
+            throw new BadRequestException('Your current password is wrong');
+        }
+        const passwordHash = await bcrypt.hash(data.newPassword, await bcrypt.genSalt());
+        await this.prisma.user.update({ where: { id: userId }, data: { passwordHash } });
+    }
+
+    private async findById(userId: string): Promise<User> {
+        const user = await this.prisma.user.findUnique({ where: { id: userId } });
+        if (!user) throw new UnauthorizedException('This account no longer exists');
+        return user;
+    }
 
     async findByEmail(email: string): Promise<User | null> {
         return this.prisma.user.findUnique({
-            where: { email },
+            where: { email: email.trim().toLowerCase() },
         });
     }
 }

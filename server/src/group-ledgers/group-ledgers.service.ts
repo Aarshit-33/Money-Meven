@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException, ForbiddenException, ConflictException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { Prisma, GroupLedger, LedgerType } from '@prisma/client';
+import { GroupLedger } from '@prisma/client';
+import { CreateGroupLedgerDto } from './dto/group-ledger.dto';
 import { UsersService } from '../users/users.service';
 
 @Injectable()
@@ -50,14 +51,14 @@ export class GroupLedgersService {
             },
             include: {
                 user: {
-                    select: { id: true, name: true, email: true, username: true }
+                    select: { id: true, name: true, username: true }
                 }
             }
         });
     }
 
-    async create(userId: string, data: { name: string; type: LedgerType; currency?: string }) {
-        return this.prisma.$transaction(async (tx: any) => {
+    async create(userId: string, data: CreateGroupLedgerDto) {
+        return this.prisma.$transaction(async (tx) => {
             // 1. Create the Ledger
             const ledger = await tx.groupLedger.create({
                 data: {
@@ -110,16 +111,17 @@ export class GroupLedgersService {
             where: { id },
             include: {
                 members: {
-                    include: { user: { select: { id: true, name: true, email: true, username: true } } },
+                    include: { user: { select: { id: true, name: true, username: true } } },
                 },
                 expenses: {
+                    where: { deletedAt: null },
                     orderBy: { date: 'desc' },
                     take: 20, // Limit for summary
                     include: {
                         payer: {
                             include: {
                                 user: {
-                                    select: { name: true }
+                                    select: { name: true, username: true }
                                 }
                             }
                         },
@@ -128,7 +130,7 @@ export class GroupLedgersService {
                                 member: {
                                     include: {
                                         user: {
-                                            select: { name: true }
+                                            select: { name: true, username: true }
                                         }
                                     }
                                 }

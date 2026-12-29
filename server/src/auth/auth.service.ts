@@ -1,9 +1,8 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { UsersService } from '../users/users.service';
+import { Injectable } from '@nestjs/common';
+import { SafeUser, UsersService, withoutPassword } from '../users/users.service';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { CreateUserDto } from '../users/dto/create-user.dto';
-import { Prisma } from '@prisma/client';
 
 @Injectable()
 export class AuthService {
@@ -12,16 +11,15 @@ export class AuthService {
         private jwtService: JwtService,
     ) { }
 
-    async validateUser(email: string, pass: string): Promise<any> {
+    async validateUser(email: string, pass: string): Promise<SafeUser | null> {
         const user = await this.usersService.findByEmail(email);
         if (user && (await bcrypt.compare(pass, user.passwordHash))) {
-            const { passwordHash, ...result } = user;
-            return result;
+            return withoutPassword(user);
         }
         return null;
     }
 
-    async login(user: any) {
+    login(user: SafeUser) {
         const payload = { email: user.email, sub: user.id };
         return {
             access_token: this.jwtService.sign(payload),
@@ -29,7 +27,8 @@ export class AuthService {
         };
     }
 
+    /** Creates the account and logs the new user in. */
     async register(createUserDto: CreateUserDto) {
-        return this.usersService.create(createUserDto);
+        return this.login(await this.usersService.create(createUserDto));
     }
 }

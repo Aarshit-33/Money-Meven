@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Body, Param, UseGuards, Request } from '@nestjs/common';
 import { GroupLedgersService } from './group-ledgers.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { LedgerType } from '@prisma/client';
+import { AddMemberDto, CreateGroupLedgerDto } from './dto/group-ledger.dto';
 import { Request as ExpressRequest } from 'express';
 
 @UseGuards(JwtAuthGuard)
@@ -10,7 +10,7 @@ export class GroupLedgersController {
     constructor(private readonly groupLedgersService: GroupLedgersService) { }
 
     @Post()
-    create(@Request() req: ExpressRequest & { user: { userId: string } }, @Body() data: { name: string; type: LedgerType; currency?: string }) {
+    create(@Request() req: ExpressRequest & { user: { userId: string } }, @Body() data: CreateGroupLedgerDto) {
         return this.groupLedgersService.create(req.user.userId, data);
     }
 
@@ -28,7 +28,7 @@ export class GroupLedgersController {
     addMember(
         @Request() req: ExpressRequest & { user: { userId: string } },
         @Param('id') id: string,
-        @Body() data: { email: string }
+        @Body() data: AddMemberDto
     ) {
         return this.groupLedgersService.addMember(req.user.userId, id, data.email);
     }

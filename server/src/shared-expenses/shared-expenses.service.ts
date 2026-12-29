@@ -1,191 +1,201 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { Prisma, LedgerMember } from '@prisma/client';
+import { LedgerMember, Prisma, SharedExpense } from '@prisma/client';
+import { fromCents, splitEqually, toCents } from '../common/money';
+import { balanceEffect, changeBalance, checkWalletOwner, lockWallets } from '../wallets/wallet-balance';
+import { CreateSharedExpenseDto, SharedExpenseQueryDto, SplitDto, UpdateSharedExpenseDto } from './dto/shared-expense.dto';
+
+const expenseDetails = {
+    splits: true,
+    payer: { include: { user: { select: { name: true, username: true } } } },
+} satisfies Prisma.SharedExpenseInclude;
 
 @Injectable()
 export class SharedExpensesService {
     constructor(private prisma: PrismaService) { }
 
-    async create(userId: string, data: { ledgerId: string; amount: number; description: string; category?: string; payerId?: string; splits: { userId: string; amount: number }[] }) {
-        const actualPayerId = data.payerId || userId;
-        return this.prisma.$transaction(async (tx: any) => {
-            // 1. Validate Ledger Membership
-            const ledger = await tx.groupLedger.findUnique({
-                where: { id: data.ledgerId },
-                include: { members: true },
-            });
-            if (!ledger) throw new NotFoundException('Ledger not found');
+    async create(userId: string, data: CreateSharedExpenseDto) {
+        const ledger = await this.prisma.groupLedger.findUnique({
+            where: { id: data.ledgerId },
+            include: { members: { orderBy: { joinedAt: 'asc' } } },
+        });
+        if (!ledger) throw new NotFoundException('Ledger not found');
+        if (!ledger.members.some((m) => m.userId === userId)) {
+            throw new ForbiddenException('You are not a member of this group');
+        }
 
-            const memberMap = new Map<string, LedgerMember>(
-                ledger.members.map((m: any) => [m.userId, m])
-            );
-            const payerMember = memberMap.get(actualPayerId);
+        const payer = this.findPayer(ledger.members, data.payerId ?? userId);
 
-            if (!payerMember) throw new ForbiddenException('You are not a member of this ledger');
-
-            // 2. Validate Splits
-            const totalSplit = data.splits.reduce((sum, s) => sum + s.amount, 0);
-            if (Math.abs(totalSplit - data.amount) > 0.01) {
-                throw new BadRequestException(`Split amount ${totalSplit} does not match total ${data.amount}`);
-            }
-
-            // 3. Create Expense
+        // The bill, its shares and the wallet payment are saved together or not at all.
+        return this.prisma.$transaction(async (tx) => {
             const expense = await tx.sharedExpense.create({
                 data: {
                     ledgerId: data.ledgerId,
-                    payerId: payerMember.id,
+                    payerId: payer.id,
                     amount: data.amount,
                     description: data.description,
                     category: data.category,
+                    date: data.date,
                     createdById: userId,
-                    splits: {
-                        create: data.splits.map(s => {
-                            const member = memberMap.get(s.userId);
-                            if (!member) throw new BadRequestException(`User ${s.userId} is not a member`);
-                            return {
-                                memberId: member.id,
-                                amountOwed: s.amount,
-                            };
-                        }),
-                    },
+                    splits: { create: this.buildSplits(ledger.members, data.amount, data.splits) },
                 },
-                include: {
-                    splits: true,
-                    payer: {
-                        include: {
-                            user: {
-                                select: {
-                                    name: true,
-                                    email: true,
-                                    username: true
-                                }
-                            }
-                        }
-                    }
-                },
+                include: expenseDetails,
             });
-
+            if (data.walletId !== undefined) {
+                await this.payFromWallet(tx, userId, payer, data.walletId, expense, ledger.currency);
+            }
             return expense;
         });
     }
 
-    async findAll(userId: string, ledgerId: string) {
+    async findAll(userId: string, { ledgerId, limit, offset }: SharedExpenseQueryDto) {
         // Verify membership
         const membership = await this.prisma.ledgerMember.findUnique({
             where: { ledgerId_userId: { ledgerId, userId } },
         });
         if (!membership) throw new ForbiddenException('Access denied');
 
-        return this.prisma.sharedExpense.findMany({
-            where: { ledgerId },
-            include: {
-                payer: { include: { user: { select: { name: true, email: true } } } },
-                splits: { include: { member: { include: { user: { select: { name: true } } } } } },
-            },
-            orderBy: { date: 'desc' },
-        });
+        const where = { ledgerId, deletedAt: null };
+        const [items, total] = await Promise.all([
+            this.prisma.sharedExpense.findMany({
+                where,
+                include: expenseDetails,
+                // The id settles ties, so no row is repeated or skipped between pages.
+                orderBy: [{ date: 'desc' }, { id: 'desc' }],
+                take: limit,
+                skip: offset,
+            }),
+            this.prisma.sharedExpense.count({ where }),
+        ]);
+        return { items, total };
     }
-    async update(userId: string, expenseId: string, data: { amount?: number; description?: string; payerId?: string; splits?: { userId: string; amount: number }[] }) {
-        // 1. Verify Expense Exists & User Access
-        const expense = await this.prisma.sharedExpense.findUnique({
-            where: { id: expenseId },
-            include: { ledger: { include: { members: true } } }
-        });
 
-        if (!expense) throw new NotFoundException('Expense not found');
+    async update(userId: string, expenseId: string, data: UpdateSharedExpenseDto) {
+        return this.prisma.$transaction(async (tx) => {
+            const expense = await this.lockOwnExpense(tx, userId, expenseId, 'edit');
+            const members = expense.ledger.members;
 
-        const isMember = expense.ledger.members.some(m => m.userId === userId);
-        if (!isMember) throw new ForbiddenException('Access denied');
-
-        // 2. Prepare update data
-        const updateData: any = {};
-        if (data.description) updateData.description = data.description;
-
-        if (data.payerId) {
-            const newPayer = expense.ledger.members.find(m => m.userId === data.payerId);
-            if (!newPayer) throw new BadRequestException('New payer is not a member');
-            updateData.payerId = newPayer.id;
-        }
-
-        const newAmount = data.amount !== undefined ? data.amount : Number(expense.amount);
-        if (data.amount !== undefined) updateData.amount = data.amount;
-
-        // 3. Handle Splits Logic
-        // We update splits IF:
-        // a) `splits` array is explicitly provided (Custom edit)
-        // b) `amount` changed BUT no splits provided (Default to Equal recalculation)
-
-        let newSplits = data.splits;
-
-        // If amount changed but no splits provided, default to Equal
-        if (data.amount !== undefined && !data.splits) {
-            const splitAmount = newAmount / expense.ledger.members.length;
-            newSplits = expense.ledger.members.map(m => ({
-                userId: m.userId,
-                amount: splitAmount
-            }));
-        }
-
-        if (newSplits) {
-            // Validate Sum
-            const totalSplit = newSplits.reduce((sum, s) => sum + s.amount, 0);
-            if (Math.abs(totalSplit - newAmount) > 0.01) {
-                throw new BadRequestException(`Split amount ${totalSplit} does not match total ${newAmount}`);
+            const update: Prisma.SharedExpenseUncheckedUpdateInput = {
+                description: data.description,
+                category: data.category,
+                date: data.date,
+                amount: data.amount,
+            };
+            if (data.payerId !== undefined) {
+                update.payerId = this.findPayer(members, data.payerId).id;
+            }
+            if (data.amount !== undefined || data.splits !== undefined) {
+                update.splits = {
+                    deleteMany: {},
+                    create: this.buildSplits(members, data.amount ?? expense.amount, data.splits),
+                };
             }
 
-            // Transaction to atomic update
-            return this.prisma.$transaction(async (tx) => {
-                // Update Main Fields
-                const updated = await tx.sharedExpense.update({
-                    where: { id: expenseId },
-                    data: {
-                        ...updateData,
-                        splits: {
-                            deleteMany: {}, // Wipe old splits
-                            create: newSplits!.map(s => {
-                                const member = expense.ledger.members.find(m => m.userId === s.userId);
-                                if (!member) throw new BadRequestException(`User ${s.userId} is not a member`);
-                                return {
-                                    memberId: member.id,
-                                    amountOwed: s.amount
-                                };
-                            })
-                        }
-                    },
-                    include: { splits: true, payer: { include: { user: true } } }
-                });
-                return updated;
+            const updated = await tx.sharedExpense.update({
+                where: { id: expenseId },
+                data: update,
+                include: expenseDetails,
             });
-        }
 
-        // Just simple update (Description/Payer only)
-        return this.prisma.sharedExpense.update({
-            where: { id: expenseId },
-            data: updateData,
-            include: { splits: true, payer: { include: { user: true } } }
+            // Undo the old wallet payment, then pay again with the new details.
+            const oldWalletId = (await this.findWalletPayment(tx, expenseId))?.walletId ?? null;
+            await lockWallets(tx, [oldWalletId, data.walletId].filter((id) => typeof id === 'string'));
+            await this.undoWalletPayment(tx, expenseId);
+            const payer = members.find((m) => m.id === updated.payerId)!;
+            // If someone else is now the payer, the old wallet no longer applies.
+            const keptWalletId = payer.userId === userId ? oldWalletId : null;
+            const walletId = data.walletId === undefined ? keptWalletId : data.walletId;
+            if (walletId !== null) {
+                await this.payFromWallet(tx, userId, payer, walletId, updated, expense.ledger.currency);
+            }
+            return updated;
         });
     }
 
     async delete(userId: string, expenseId: string) {
-        // 1. Verify Access
-        const expense = await this.prisma.sharedExpense.findUnique({
-            where: { id: expenseId },
-            include: { ledger: { include: { members: true } } }
+        return this.prisma.$transaction(async (tx) => {
+            await this.lockOwnExpense(tx, userId, expenseId, 'delete');
+            await this.undoWalletPayment(tx, expenseId);
+            return tx.sharedExpense.update({
+                where: { id: expenseId },
+                data: { deletedAt: new Date() },
+            });
         });
+    }
 
-        if (!expense) throw new NotFoundException('Expense not found');
+    /** Records the bill as an expense in the payer's own wallet and lowers its balance. */
+    private async payFromWallet(tx: Prisma.TransactionClient, userId: string, payer: LedgerMember, walletId: string, expense: SharedExpense, currency: string) {
+        if (payer.userId !== userId) {
+            throw new BadRequestException('You can only choose a wallet when you are the payer');
+        }
+        await checkWalletOwner(tx, walletId, userId, currency);
+        await changeBalance(tx, walletId, balanceEffect('EXPENSE', expense.amount));
+        await tx.walletTransaction.create({
+            data: {
+                walletId,
+                type: 'EXPENSE',
+                amount: expense.amount,
+                category: expense.category,
+                description: expense.description,
+                date: expense.date,
+                sharedExpenseId: expense.id,
+            },
+        });
+    }
 
-        // Check if user is creator
-        if (expense.createdById && expense.createdById !== userId) {
-            throw new ForbiddenException('Only the creator can delete this expense');
+    private findWalletPayment(tx: Prisma.TransactionClient, expenseId: string) {
+        return tx.walletTransaction.findFirst({ where: { sharedExpenseId: expenseId, deletedAt: null } });
+    }
+
+    /** Gives the money back to the wallet that paid, if there was one. */
+    private async undoWalletPayment(tx: Prisma.TransactionClient, expenseId: string) {
+        const payment = await this.findWalletPayment(tx, expenseId);
+        if (!payment) return;
+        await changeBalance(tx, payment.walletId, balanceEffect(payment.type, payment.amount).negated());
+        await tx.walletTransaction.update({ where: { id: payment.id }, data: { deletedAt: new Date() } });
+    }
+
+    private findPayer(members: LedgerMember[], payerUserId: string): LedgerMember {
+        const payer = members.find((m) => m.userId === payerUserId);
+        if (!payer) throw new BadRequestException('The payer is not a member of this group');
+        return payer;
+    }
+
+    /** Shares are checked and stored so that they always add up to exactly the total. */
+    private buildSplits(members: LedgerMember[], total: Prisma.Decimal | number, splits?: SplitDto[]) {
+        const totalCents = toCents(total);
+        if (!splits) {
+            const shares = splitEqually(totalCents, members.length);
+            return members.map((m, i) => ({ memberId: m.id, amountOwed: fromCents(shares[i]) }));
         }
 
-        const member = expense.ledger.members.find(m => m.userId === userId);
-        if (!member) throw new ForbiddenException('You are not a member of this group');
-
-        return this.prisma.sharedExpense.update({
-            where: { id: expenseId },
-            data: { deletedAt: new Date() }
+        const splitCents = splits.reduce((sum, s) => sum + toCents(s.amount), 0);
+        if (splitCents !== totalCents) {
+            throw new BadRequestException(
+                `The shares add up to ${fromCents(splitCents).toFixed(2)}, but the total is ${fromCents(totalCents).toFixed(2)}`,
+            );
+        }
+        return splits.map((s) => {
+            const member = members.find((m) => m.userId === s.userId);
+            if (!member) throw new BadRequestException('A split includes someone who is not in this group');
+            return { memberId: member.id, amountOwed: s.amount };
         });
+    }
+
+    /** Only the person who added an expense may change it. The row lock makes a second edit or delete wait. */
+    private async lockOwnExpense(tx: Prisma.TransactionClient, userId: string, id: string, action: 'edit' | 'delete') {
+        await tx.$queryRaw`SELECT "id" FROM "shared_expenses" WHERE "id" = ${id} FOR UPDATE`;
+        const expense = await tx.sharedExpense.findUnique({
+            where: { id },
+            include: { ledger: { include: { members: { orderBy: { joinedAt: 'asc' } } } } },
+        });
+        if (!expense || expense.deletedAt) throw new NotFoundException('Expense not found');
+        if (!expense.ledger.members.some((m) => m.userId === userId)) {
+            throw new ForbiddenException('You are not a member of this group');
+        }
+        if (expense.createdById !== userId) {
+            throw new ForbiddenException(`Only the person who added this expense can ${action} it`);
+        }
+        return expense;
     }
 }

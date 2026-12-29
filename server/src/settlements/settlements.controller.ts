@@ -1,8 +1,8 @@
-import { Controller, Get, Post, Patch, Body, Query, Param, UseGuards, Request } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Query, Param, UseGuards, Request, Res } from '@nestjs/common';
 import { SettlementsService } from './settlements.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { Request as ExpressRequest } from 'express';
-import { SettlementStatus } from '@prisma/client';
+import type { Request as ExpressRequest, Response } from 'express';
+import { CreateSettlementDto, SettlementQueryDto, UpdateSettlementDto } from './dto/settlement.dto';
 
 @UseGuards(JwtAuthGuard)
 @Controller('settlements')
@@ -10,13 +10,19 @@ export class SettlementsController {
     constructor(private readonly service: SettlementsService) { }
 
     @Post()
-    create(@Request() req: ExpressRequest & { user: { userId: string } }, @Body() data: { ledgerId: string; payeeId: string; amount: number }) {
+    create(@Request() req: ExpressRequest & { user: { userId: string } }, @Body() data: CreateSettlementDto) {
         return this.service.create(req.user.userId, data);
     }
 
     @Get()
-    findAll(@Request() req: ExpressRequest & { user: { userId: string } }, @Query('ledgerId') ledgerId?: string) {
-        return this.service.findAll(req.user.userId, ledgerId);
+    async findAll(
+        @Request() req: ExpressRequest & { user: { userId: string } },
+        @Query() query: SettlementQueryDto,
+        @Res({ passthrough: true }) res: Response
+    ) {
+        const { items, total } = await this.service.findAll(req.user.userId, query);
+        res.setHeader('X-Total-Count', total);
+        return items;
     }
 
     @Get('balances')
@@ -28,8 +34,8 @@ export class SettlementsController {
     updateStatus(
         @Request() req: ExpressRequest & { user: { userId: string } },
         @Param('id') id: string,
-        @Body() data: { status: SettlementStatus }
+        @Body() data: UpdateSettlementDto
     ) {
-        return this.service.updateStatus(req.user.userId, id, data.status);
+        return this.service.updateStatus(req.user.userId, id, data);
     }
 }
