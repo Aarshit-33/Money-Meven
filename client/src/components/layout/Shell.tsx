@@ -15,7 +15,10 @@ export default function Shell() {
     const online = useOnline();
     const { pathname } = useLocation();
 
-    useEffect(() => window.scrollTo(0, 0), [pathname]);
+    useEffect(() => {
+        // The braces matter: newer browsers return a promise here, and React would treat it as a clean-up function.
+        window.scrollTo(0, 0);
+    }, [pathname]);
 
     return (
         <div className="min-h-dvh lg:pl-60">
