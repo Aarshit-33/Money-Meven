@@ -4,6 +4,7 @@ import { ErrorBoundary } from 'react-error-boundary';
 import { CrashScreen } from '@/components/crash-screen';
 import Shell from '@/components/layout/Shell';
 import { Toaster } from '@/components/ui/sonner';
+import { VercelInsights } from '@/components/vercel-insights';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { lazyPage } from '@/lib/lazy-page';
 import { queryClient } from '@/lib/query-client';
@@ -63,6 +64,7 @@ export default function App() {
                                 </Route>
                             </Route>
                         </Routes>
+                        <VercelInsights />
                     </Router>
                     {/* Only for "it worked". Errors stay on the form until they are fixed. */}
                     <Toaster position="top-center" duration={2500} visibleToasts={1} />
