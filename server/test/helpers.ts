@@ -21,7 +21,7 @@ export async function startApp() {
     await app.listen(0);
 
     const api = (method: Method, path: string, user?: TestUser | null, body?: object) => {
-        const req = request(app.getHttpServer())[method](path);
+        const req = request(app.getHttpServer())[method](`/api${path}`);
         if (user) void req.set('Authorization', `Bearer ${user.token}`);
         return body ? req.send(body) : req;
     };
