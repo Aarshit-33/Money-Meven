@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 340" width="1000" height="340" role="img" aria-label="Two requests change a balance of 1,000 rupees at once. If each reads, adds and saves, one change is lost and 800 is left. If the database does the adding, the result is the right 1,300." font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif">
+<title>Two requests change a balance of 1,000 rupees at once. If each reads, adds and saves, one change is lost and 800 is left. If the database does the adding, the result is the right 1,300.</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="m" viewBox="0 0 12 12" refX="12" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 6L12 0M0 6H12M0 6L12 12" fill="none" stroke="#0f172a" stroke-width="1.6"/></marker></defs>
+<rect width="1000" height="340" rx="12" fill="#fff"/>
+<text x="30" y="44" font-size="18" font-weight="700" fill="#0f172a">The easy way loses money</text>
+<rect x="30" y="62" width="440" height="44" rx="10" fill="#eef3fc"/>
+<text x="46" y="90" font-size="16" fill="#0f172a">Balance at the start</text>
+<text x="454" y="90" font-size="16" font-weight="700" fill="#0f172a" text-anchor="end">₹1,000</text>
+<rect x="30" y="120" width="212" height="118" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="2"/>
+<text x="44" y="146" font-size="16" font-weight="700" fill="#0f172a">Request A: +₹500</text>
+<text x="44" y="172" font-size="15" fill="#0f172a">reads ₹1,000</text>
+<text x="44" y="194" font-size="15" fill="#0f172a">adds 500</text>
+<text x="44" y="216" font-size="15" fill="#0f172a">saves ₹1,500</text>
+<rect x="258" y="120" width="212" height="118" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="2"/>
+<text x="272" y="146" font-size="16" font-weight="700" fill="#0f172a">Request B: −₹200</text>
+<text x="272" y="172" font-size="15" fill="#0f172a">reads ₹1,000 too</text>
+<text x="272" y="194" font-size="15" fill="#0f172a">takes away 200</text>
+<text x="272" y="216" font-size="15" fill="#0f172a">saves ₹800</text>
+<rect x="30" y="252" width="440" height="62" rx="10" fill="#9a3412"/>
+<text x="46" y="289" font-size="16" fill="#fff">The ₹500 has vanished</text>
+<text x="454" y="292" font-size="24" font-weight="700" fill="#fff" text-anchor="end">₹800</text>
+<text x="530" y="44" font-size="18" font-weight="700" fill="#0f172a">How Money Maven does it</text>
+<rect x="530" y="62" width="440" height="44" rx="10" fill="#eef3fc"/>
+<text x="546" y="90" font-size="16" fill="#0f172a">Balance at the start</text>
+<text x="954" y="90" font-size="16" font-weight="700" fill="#0f172a" text-anchor="end">₹1,000</text>
+<rect x="530" y="120" width="212" height="118" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="2"/>
+<text x="544" y="146" font-size="16" font-weight="700" fill="#0f172a">Request A: +₹500</text>
+<text x="544" y="172" font-size="15" fill="#0f172a">tells the database:</text>
+<text x="544" y="194" font-size="15" fill="#0f172a">“add 500”</text>
+<text x="544" y="216" font-size="15" fill="#0f172a">now ₹1,500</text>
+<rect x="758" y="120" width="212" height="118" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="2"/>
+<text x="772" y="146" font-size="16" font-weight="700" fill="#0f172a">Request B: −₹200</text>
+<text x="772" y="172" font-size="15" fill="#0f172a">waits its turn, then:</text>
+<text x="772" y="194" font-size="15" fill="#0f172a">“take away 200”</text>
+<text x="772" y="216" font-size="15" fill="#0f172a">now ₹1,300</text>
+<rect x="530" y="252" width="440" height="62" rx="10" fill="#047857"/>
+<text x="546" y="289" font-size="16" fill="#fff">Every rupee is there</text>
+<text x="954" y="292" font-size="24" font-weight="700" fill="#fff" text-anchor="end">₹1,300</text>
+<path d="M500 30V314" stroke="#cbd5e1" stroke-width="2"/>
+</svg>

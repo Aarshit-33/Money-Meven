@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 580" width="1000" height="580" role="img" aria-label="Users have wallets, and wallets have transactions. Users join groups as members. Groups have shared bills, which are split into shares, and settlements. Bills and settlements can create wallet transactions." font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif">
+<title>Users have wallets, and wallets have transactions. Users join groups as members. Groups have shared bills, which are split into shares, and settlements. Bills and settlements can create wallet transactions.</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="m" viewBox="0 0 12 12" refX="12" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 6L12 0M0 6H12M0 6L12 12" fill="none" stroke="#0f172a" stroke-width="1.6"/></marker></defs>
+<rect width="1000" height="580" rx="12" fill="#fff"/>
+<rect x="30" y="30" width="240" height="122" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="2"/>
+<path d="M30 68H270" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="44" y="56" font-size="17" font-weight="700" fill="#1e40af">users</text>
+<text x="44" y="92" font-size="15" fill="#0f172a">email, username, name</text>
+<text x="44" y="114" font-size="15" fill="#0f172a">password (bcrypt hash)</text>
+<rect x="370" y="30" width="240" height="122" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="2"/>
+<path d="M370 68H610" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="384" y="56" font-size="17" font-weight="700" fill="#1e40af">wallets</text>
+<text x="384" y="92" font-size="15" fill="#0f172a">name, type, currency</text>
+<text x="384" y="114" font-size="15" fill="#0f172a">balance</text>
+<text x="384" y="136" font-size="15" fill="#0f172a">archived?</text>
+<rect x="710" y="30" width="240" height="122" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="2"/>
+<path d="M710 68H950" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="724" y="56" font-size="17" font-weight="700" fill="#1e40af">wallet_transactions</text>
+<text x="724" y="92" font-size="15" fill="#0f172a">income, expense, transfer</text>
+<text x="724" y="114" font-size="15" fill="#0f172a">amount, category, date</text>
+<text x="724" y="136" font-size="15" fill="#0f172a">deleted?</text>
+<rect x="30" y="230" width="240" height="122" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="2"/>
+<path d="M30 268H270" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="44" y="256" font-size="17" font-weight="700" fill="#1e40af">ledger_members</text>
+<text x="44" y="292" font-size="15" fill="#0f172a">which user, which group</text>
+<text x="44" y="314" font-size="15" fill="#0f172a">admin or member</text>
+<text x="44" y="336" font-size="15" fill="#0f172a">left?</text>
+<rect x="370" y="230" width="240" height="122" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="2"/>
+<path d="M370 268H610" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="384" y="256" font-size="17" font-weight="700" fill="#1e40af">shared_expenses</text>
+<text x="384" y="292" font-size="15" fill="#0f172a">who paid, how much</text>
+<text x="384" y="314" font-size="15" fill="#0f172a">who added it</text>
+<text x="384" y="336" font-size="15" fill="#0f172a">deleted?</text>
+<rect x="710" y="230" width="240" height="122" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="2"/>
+<path d="M710 268H950" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="724" y="256" font-size="17" font-weight="700" fill="#1e40af">expense_splits</text>
+<text x="724" y="292" font-size="15" fill="#0f172a">which member</text>
+<text x="724" y="314" font-size="15" fill="#0f172a">how much they owe</text>
+<rect x="30" y="430" width="240" height="122" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="2"/>
+<path d="M30 468H270" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="44" y="456" font-size="17" font-weight="700" fill="#1e40af">group_ledgers</text>
+<text x="44" y="492" font-size="15" fill="#0f172a">name, type, currency</text>
+<text x="44" y="514" font-size="15" fill="#0f172a">active or archived</text>
+<rect x="370" y="430" width="240" height="122" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="2"/>
+<path d="M370 468H610" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="384" y="456" font-size="17" font-weight="700" fill="#1e40af">settlements</text>
+<text x="384" y="492" font-size="15" fill="#0f172a">who pays, who is paid</text>
+<text x="384" y="514" font-size="15" fill="#0f172a">amount</text>
+<text x="384" y="536" font-size="15" fill="#0f172a">waiting, approved, rejected</text>
+<path d="M270 90H370" fill="none" stroke="#0f172a" stroke-width="2" marker-end="url(#m)"/>
+<path d="M610 90H710" fill="none" stroke="#0f172a" stroke-width="2" marker-end="url(#m)"/>
+<path d="M150 152V230" fill="none" stroke="#0f172a" stroke-width="2" marker-end="url(#m)"/>
+<path d="M150 430V352" fill="none" stroke="#0f172a" stroke-width="2" marker-end="url(#m)"/>
+<path d="M610 290H710" fill="none" stroke="#0f172a" stroke-width="2" marker-end="url(#m)"/>
+<path d="M270 510H370" fill="none" stroke="#0f172a" stroke-width="2" marker-end="url(#m)"/>
+<path d="M270 470H320V320H370" fill="none" stroke="#0f172a" stroke-width="2" marker-end="url(#m)"/>
+<path d="M270 280H370" fill="none" stroke="#0f172a" stroke-width="2" marker-end="url(#m)"/>
+<path d="M540 230V192H790V152" fill="none" stroke="#0f172a" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#m)"/>
+<path d="M610 490H976V100H950" fill="none" stroke="#0f172a" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#m)"/>
+<text x="284" y="270" font-size="13" fill="#52606f">paid by</text>
+<text x="560" y="184" font-size="13" fill="#52606f">if it was paid from a wallet</text>
+<text x="690" y="482" font-size="13" fill="#52606f">when it is approved, if a wallet was chosen</text>
+<text x="710" y="530" font-size="14" fill="#52606f">A line that splits in three means “many”:</text>
+<text x="710" y="550" font-size="14" fill="#52606f">one user has many wallets.</text>
+</svg>

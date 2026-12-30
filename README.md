@@ -2,9 +2,9 @@
 
 [![Checks](https://github.com/Aarshit-33/Money-Meven/actions/workflows/checks.yml/badge.svg)](https://github.com/Aarshit-33/Money-Meven/actions/workflows/checks.yml)
 
-Track personal wallets and split shared bills with friends, flatmates or a travel group.
+Who paid for dinner in Goa, and who still owes whom? Money Maven keeps your own wallets and the bills you share with friends in one place, so nobody has to do the maths or send awkward reminders.
 
-**Live demo:** https://money-meven.vercel.app/demo (no sign-up, the login is already filled in)
+**[Try the live demo](https://money-meven.vercel.app/demo)**. No sign-up: pick one of four friends, and the login is already filled in.
 
 ![Home screen with the total balance, a payment waiting for approval and recent transactions](docs/home.png)
 
@@ -14,30 +14,38 @@ Track personal wallets and split shared bills with friends, flatmates or a trave
   <img src="docs/demo.png" width="32%" alt="Demo login with four people to choose from">
 </p>
 
-**Stack:** React 19, TypeScript, Vite, Tailwind CSS 4, shadcn/ui, TanStack Query, React Hook Form, Zod · NestJS 11, Prisma, PostgreSQL 16 · Jest, Supertest, GitHub Actions, Docker
+## What you can do
 
-## What it does
+- **Keep your wallets in order.** Cash, bank, UPI and credit card, with everything that comes in and goes out.
+- **Split a bill** with flatmates or a travel group, equally or with your own shares.
+- **See who pays whom.** The app works out a short list of payments that makes everyone even.
+- **Pay back, and have it confirmed.** A payment counts once the other person approves it.
+- **Look back.** Reports show your income and spending by month and by category.
 
-- **Wallets and transactions:** cash, bank, UPI and credit card wallets with income and expenses.
-- **Groups:** split a bill equally or with custom shares, and see who owes whom.
-- **Settlements:** record a payment to someone. It counts once they approve it.
-- **Reports:** income and expenses per month and per category.
+### Take a two minute tour
 
-## Run it
+1. Open the [demo](https://money-meven.vercel.app/demo) and log in as **Rahul** or **Sneha**.
+2. Open **Groups**, then **Goa trip**, then **Balances** to see who owes whom.
+3. Go to **Home**. A friend says they paid you. Approve it, and watch your wallet change.
 
-You need Node.js 20.12 or newer and a PostgreSQL 16 database.
+Change anything you like. The sample data is shared with other visitors, and made new when someone logs in after an hour.
 
-```bash
-npm run setup                         # install everything
-cp server/.env.example server/.env    # then fill in the values
-npm run dev                           # database tables, API and app
-```
+### Good to know
 
-Open http://localhost:5173. The API runs on http://localhost:3000/api.
+- **Your wallets are private.** People in your group see the group's bills and payments, never your wallets or which one you paid from.
+- **You can't leave a group while you owe money** or are owed some. Settle up first.
+- **Wallets and groups with a history don't disappear.** Deleting puts them into the archive, and you can bring them back.
+- **Demo and real accounts never mix.** They can't be in the same group, so no bill or payment can cross over.
 
-**No PostgreSQL yet?** Docker can run just the database: create the `.env` file described below, then `docker compose up -d postgres`. Use port 5432 in `server/.env`. On Windows, `npm run dev` can also start a portable copy placed in `server/postgres` (programs in `pgsql`, data in `data`).
+## How a shared bill works
 
-### With Docker only
+![Rahul pays 1,200 rupees for four people, so Aman owes 300. Aman records a payment, which waits. When Rahul approves it, both wallets change together.](docs/shared-bill.svg)
+
+**Who pays whom:** the person who owes the most pays the person who is owed the most, and so on until everyone is even. A group of 4 never needs more than 3 payments. It is a short list, but not always the shortest possible one.
+
+## Run it on your PC
+
+### With Docker
 
 Create a file named `.env` next to `docker-compose.yml`:
 
@@ -47,50 +55,41 @@ JWT_SECRET=a-random-text-of-at-least-32-characters
 ```
 
 ```bash
-docker compose up --build
+docker compose up --build   # then open http://localhost:8080
 ```
 
-Open http://localhost:8080. This starts the database, brings its tables up to date, and runs the API and the app.
+This starts the database, creates its tables, and runs the API and the app.
 
-## Demo accounts
+### For changing the code
 
-**Try the demo** on the login screen opens http://localhost:5173/demo: four friends with the form already filled in. They share a flat and a trip, and some payments between them still wait for an answer.
-
-- The first demo login creates the four accounts. The first one after an hour renews their sample data.
-- Demo and real accounts can never share a group, so no bill or payment can cross over. The renewal never touches a real account.
-
-The rules are in `server/src/demo`.
-
-### Put it online
-
-The app and the API run as one Vercel project (`vercel.json`), with a Neon PostgreSQL database. Set these for the project:
-
-| Setting | Value |
-|---|---|
-| `DATABASE_URL` | Neon's direct (not pooled) address, because the build also runs the migrations |
-| `JWT_SECRET` | A new random text of at least 32 characters |
-| Function region | Singapore, the same as the database |
-
-## Tests
+You need Node.js 20.12 or newer and a PostgreSQL 16 database.
 
 ```bash
-npm test
+npm run setup                         # install everything
+cp server/.env.example server/.env    # then fill in the values
+npm run dev                           # then open http://localhost:5173
 ```
 
-The end-to-end tests run the real API against a real PostgreSQL database. Set `TEST_DATABASE_URL` to a separate database whose name ends in `_test`.
+**No PostgreSQL?** Docker can run just the database: create the `.env` file from above, then run `docker compose up -d postgres`, and use port 5432 in `server/.env`. On Windows, `npm run dev` can also start a portable copy in `server/postgres` (programs in `pgsql`, data in `data`).
 
-GitHub runs all tests, lint and both builds on every push. It also starts the Docker setup and logs in to it.
+## How it works
 
-## How it is built
+![The app sends a request with a login token. In the API it passes a guard, an input check, a controller and a service with the money rules, before Prisma saves it in PostgreSQL.](docs/architecture.svg)
 
-A request goes through a **guard** (is the user logged in?), a **DTO** (is the input valid?), a **controller**, a **service** (the rules) and **Prisma**.
+| Part | Built with |
+|---|---|
+| App (`client`) | React 19, TypeScript, Vite, Tailwind CSS 4, shadcn/ui, TanStack Query, React Hook Form, Zod |
+| API (`server`) | NestJS 11, Prisma |
+| Database | PostgreSQL 16 on the PC, Neon online |
+| Tests | Jest and Supertest, run by GitHub Actions on every push |
 
-```
-users ──< wallets ──< wallet_transactions >── shared_expenses or settlements (optional)
-  └──< ledger_members >── group_ledgers
-             ├──< shared_expenses ──< expense_splits
-             └──< settlements
-```
+### No rupee gets lost
+
+![Two requests change a balance of 1,000 rupees at once. If each reads, adds and saves, one change is lost. If the database does the adding, the result is right.](docs/safe-balance.svg)
+
+What if two people save something at the same moment? In many simple apps, one change quietly wipes out the other. Here the database does the adding itself, one request after the other.
+
+These rules follow the same idea:
 
 | Decision | Why |
 |---|---|
@@ -107,49 +106,47 @@ users ──< wallets ──< wallet_transactions >── shared_expenses or set
 | Money in a bill can't change after someone in it has left | They would get a new debt in a group they can't open |
 | Different currencies are never added together | ₹100 and $7 have no meaningful total |
 
-**Who pays whom:** the person who owes the most pays the person who is owed the most, until everyone is even. For `n` people this takes at most `n - 1` payments. It is not always the smallest possible number.
+### The database
 
-## The app
+![Users have wallets, and wallets have transactions. Users join groups as members. Groups have shared bills, split into shares, and settlements. Bills and settlements can create wallet transactions.](docs/data-model.svg)
 
-Built for phones first: the menu and the add button are at the bottom, forms slide up, and controls are at least 40 pixels high.
+### The app
+
+It is made for phones first: the menu and the add button are at the bottom, forms slide up, and buttons are easy to hit with a thumb.
 
 | Decision | Why |
 |---|---|
-| shadcn/ui components, kept in `client/src/components/ui` | Accessible and consistent, and the code is ours to change |
-| Long lists load 30 rows at a time as you scroll | Thousands of transactions open as fast as thirty |
-| One place handles loading, error and empty screens (`components/states.tsx`) | Every screen behaves the same |
-| One place turns failed requests into plain words (`lib/errors.ts`) | Users see what to do next, never server details |
+| Ready-made shadcn/ui components, kept in `client/src/components/ui` | They are accessible and look the same everywhere, and we can still change them |
+| Long lists load 30 rows at a time | Thousands of transactions open as fast as thirty |
+| One place handles loading, errors and empty screens (`components/states.tsx`) | Every screen behaves the same |
+| One place turns failed requests into plain words (`lib/errors.ts`) | You read what to do next, never server details |
 | A save is never repeated automatically | A payment can't be saved twice by accident |
-| An expired login returns to the same screen after signing in | Nobody loses their place |
+| After an expired login you return to the same screen | You don't lose your place |
 
-## API
+All endpoints are listed in [docs/api.md](docs/api.md).
 
-All paths start with `/api`. All endpoints except sign-up, login and health need an `Authorization: Bearer <token>` header.
+## Tests
 
-| Method and path | Purpose |
+```bash
+npm test
+```
+
+The end-to-end tests run the real API against a real PostgreSQL database. Set `TEST_DATABASE_URL` to a separate database whose name ends in `_test`, because the tests write to it.
+
+On every push, GitHub runs all tests, checks the code style, builds both parts, and starts the Docker version and logs in to it.
+
+## Put it online
+
+The app and the API run as one Vercel project (`vercel.json`), with a PostgreSQL database at Neon. Set these in the Vercel project:
+
+| Setting | Value |
 |---|---|
-| `POST /auth/signup`, `POST /auth/login` | Get a token. 10 attempts a minute per address |
-| `GET /users/me`, `PATCH /users/me` | View or change my profile |
-| `POST /users/me/password` | Change my password |
-| `POST /wallets`, `GET /wallets`, `GET /wallets/:id` | My wallets. `archivedAt` is set on archived ones |
-| `PATCH /wallets/:id`, `POST /wallets/:id/restore` | Rename, or bring back from the archive |
-| `DELETE /wallets/:id` | Delete, or archive if it has history. `?moveTo=` names the wallet that takes over the balance |
-| `POST /transactions`, `PATCH /transactions/:id`, `DELETE /transactions/:id` | Add, edit or delete. `date` is optional and defaults to now |
-| `GET /transactions` | List. Options: `walletId`, `type`, `search`, `limit`, `offset`. The total is in the `X-Total-Count` header |
-| `GET /reports/summary` | Totals per month and category. Options: `months`, `timezone`, `currency` |
-| `POST /group-ledgers`, `GET /group-ledgers`, `GET /group-ledgers/:id` | Groups |
-| `PATCH /group-ledgers/:id`, `POST /group-ledgers/:id/reopen` | Rename, or reopen an archived group. Admin only |
-| `DELETE /group-ledgers/:id` | Delete, or archive if it has history. Admin only, and only when everyone is settled up |
-| `POST /group-ledgers/:id/members` | Add a member by email |
-| `DELETE /group-ledgers/:id/members/:memberId` | Leave, or remove someone as the admin. Only for people who are settled up |
-| `POST /group-ledgers/:id/members/:memberId/make-admin` | Hand the admin role over. Admin only |
-| `POST /shared-expenses`, `PATCH /shared-expenses/:id`, `DELETE /shared-expenses/:id` | Group bills. `walletId` pays from your own wallet, and `date` defaults to now |
-| `GET /shared-expenses?ledgerId=` | A group's bills. Options: `limit`, `offset` |
-| `POST /settlements`, `GET /settlements`, `PATCH /settlements/:id` | Record, list, approve or reject payments. The list accepts `ledgerId`, `status`, `limit` and `offset`. Payer and payee can each send their own `walletId`, and both balances change on approval |
-| `GET /settlements/balances?ledgerId=` | Who owes whom |
-| `GET /health` | Is the API and its database up? |
+| `DATABASE_URL` | Neon's direct (not pooled) address, because the build also updates the tables |
+| `JWT_SECRET` | A new random text of at least 32 characters |
+
+`vercel.json` runs the API in Singapore. Create the database there too, because distance makes every request slower.
 
 ## Known limits
 
-- Login tokens last 60 minutes and can't be cancelled early.
-- Any group member can add other members.
+- A login lasts 60 minutes and can't be cancelled earlier.
+- Any member of a group can add other people to it, not only the admin.
