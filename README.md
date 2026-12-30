@@ -2,6 +2,8 @@
 
 Track personal wallets and split shared bills with friends, flatmates or a travel group.
 
+**Live demo:** https://money-meven.vercel.app/demo (no sign-up, the login is already filled in)
+
 **Stack:** React 19, TypeScript, Vite, Tailwind CSS 4, shadcn/ui, TanStack Query, React Hook Form, Zod · NestJS 11, Prisma, PostgreSQL 16 · Jest, Supertest
 
 ## What it does
