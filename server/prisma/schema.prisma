@@ -147,6 +147,8 @@ model LedgerMember {
   user     User        @relation(fields: [userId], references: [id])
   role     MemberRole  @default(MEMBER)
   joinedAt DateTime    @default(now())
+  // Set when this person left or was removed. Old bills and payments still point here, so the row stays.
+  leftAt   DateTime?
 
   // Relations for splits and settlements
   paidExpenses  SharedExpense[] @relation("Payer")

@@ -6,7 +6,7 @@ import type { Balances, Bill, Group, GroupSummary, GroupType, Removal } from '@/
 export interface BillInput {
     description: string;
     category: string;
-    payerId: string;
+    payerId?: string;
     /** Left out when it doesn't change. */
     date?: string;
     amount?: number;
@@ -63,6 +63,15 @@ export function useReopenGroup() {
 
 export function useAddMember(groupId: string) {
     return useMutation({ mutationFn: (email: string) => api.post(`/group-ledgers/${groupId}/members`, { email }) });
+}
+
+/** With the user's own member id, they leave the group. */
+export function useRemoveMember(groupId: string) {
+    return useMutation({ mutationFn: (memberId: string) => api.delete(`/group-ledgers/${groupId}/members/${memberId}`) });
+}
+
+export function useMakeAdmin(groupId: string) {
+    return useMutation({ mutationFn: (memberId: string) => api.post(`/group-ledgers/${groupId}/members/${memberId}/make-admin`) });
 }
 
 export function useSaveBill(groupId: string, billId?: string) {

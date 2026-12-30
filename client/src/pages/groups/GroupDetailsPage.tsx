@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Archive, ArrowLeft, CircleCheck, HandCoins, Pencil, Plus, Receipt, Trash2, UserPlus } from 'lucide-react';
+import { Archive, ArrowLeft, CircleCheck, HandCoins, LogOut, Pencil, Plus, Receipt, ShieldCheck, Trash2, UserMinus, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
-import { useBalances, useBills, useDeleteBill, useDeleteGroup, useGroup, useRenameGroup, useReopenGroup } from '@/api/groups';
+import { useBalances, useBills, useDeleteBill, useDeleteGroup, useGroup, useMakeAdmin, useRemoveMember, useRenameGroup, useReopenGroup } from '@/api/groups';
 import { usePendingSettlements, useSettlements } from '@/api/settlements';
 import BillDialog from '@/components/groups/BillDialog';
 import { AddMemberDialog } from '@/components/groups/GroupDialogs';
@@ -23,7 +23,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useUser } from '@/context/AuthContext';
 import { formatDay, formatMoney, personName, sumMoney } from '@/lib/format';
 import { GROUP_TYPES } from '@/lib/labels';
-import type { Bill, Group, Person } from '@/types';
+import { cn } from '@/lib/utils';
+import type { Bill, Group, Member, Person } from '@/types';
 
 const LIST = 'divide-y rounded-xl bg-card ring-1 ring-border';
 
@@ -42,7 +43,7 @@ export default function GroupDetailsPage() {
     );
 }
 
-type OpenDialog = { kind: 'bill'; bill?: Bill } | { kind: 'member' | 'rename' | 'deleteGroup' } | { kind: 'pay'; payeeId?: string; amount?: number } | { kind: 'delete'; bill: Bill } | null;
+type OpenDialog = { kind: 'bill'; bill?: Bill } | { kind: 'member' | 'rename' | 'deleteGroup' | 'leave' } | { kind: 'remove' | 'makeAdmin'; member: Member } | { kind: 'pay'; payeeId?: string; amount?: number } | { kind: 'delete'; bill: Bill } | null;
 
 function GroupView({ group }: { group: Group }) {
     const [dialog, setDialog] = useState<OpenDialog>(null);
@@ -51,6 +52,10 @@ function GroupView({ group }: { group: Group }) {
     const rename = useRenameGroup(group.id);
     const removeGroup = useDeleteGroup();
     const removeBill = useDeleteBill();
+    const removeMember = useRemoveMember(group.id);
+    const makeAdmin = useMakeAdmin(group.id);
+    const user = useUser();
+    const me = group.members.find((m) => m.userId === user.id);
     const close = () => setDialog(null);
     const isArchived = group.status === 'ARCHIVED';
     const people = group.members.length;
@@ -62,17 +67,16 @@ function GroupView({ group }: { group: Group }) {
                     <>
                         <Button variant="outline" onClick={() => setDialog({ kind: 'member' })}><UserPlus aria-hidden /> Add member</Button>
                         <Button onClick={() => setDialog({ kind: 'bill' })}><Plus aria-hidden /> Add bill</Button>
-                        {isAdmin && (
-                            <div className="flex-none!">
-                                <RowMenu
-                                    label="Group options"
-                                    actions={[
-                                        { name: 'Rename', icon: <Pencil />, onSelect: () => setDialog({ kind: 'rename' }) },
-                                        { name: 'Delete', icon: <Trash2 />, onSelect: () => setDialog({ kind: 'deleteGroup' }), destructive: true },
-                                    ]}
-                                />
-                            </div>
-                        )}
+                        <div className="flex-none!">
+                            <RowMenu
+                                label="Group options"
+                                actions={[
+                                    ...(isAdmin ? [{ name: 'Rename', icon: <Pencil />, onSelect: () => setDialog({ kind: 'rename' }) }] : []),
+                                    ...(people > 1 ? [{ name: 'Leave group', icon: <LogOut />, onSelect: () => setDialog({ kind: 'leave' }) }] : []),
+                                    ...(isAdmin ? [{ name: 'Delete', icon: <Trash2 />, onSelect: () => setDialog({ kind: 'deleteGroup' }), destructive: true }] : []),
+                                ]}
+                            />
+                        </div>
                     </>
                 )}
             </PageHeader>
@@ -88,7 +92,12 @@ function GroupView({ group }: { group: Group }) {
                     <Bills group={group} onAdd={() => setDialog({ kind: 'bill' })} onEdit={(bill) => setDialog({ kind: 'bill', bill })} onDelete={(bill) => setDialog({ kind: 'delete', bill })} />
                 </TabsContent>
                 <TabsContent value="balances">
-                    <BalancesView group={group} onPay={(payeeId, amount) => setDialog({ kind: 'pay', payeeId, amount })} />
+                    <BalancesView
+                        group={group}
+                        onPay={(payeeId, amount) => setDialog({ kind: 'pay', payeeId, amount })}
+                        onRemove={(member) => setDialog({ kind: 'remove', member })}
+                        onMakeAdmin={(member) => setDialog({ kind: 'makeAdmin', member })}
+                    />
                 </TabsContent>
                 <TabsContent value="payments">
                     <Payments group={group} onPay={() => setDialog({ kind: 'pay' })} />
@@ -106,6 +115,40 @@ function GroupView({ group }: { group: Group }) {
                     variables={group.id}
                     onClose={close}
                     onDone={({ result }) => result === 'DELETED' && navigate('/groups', { replace: true })}
+                />
+            )}
+            {dialog?.kind === 'leave' && me && (
+                <ConfirmationDialog
+                    title={`Leave ${group.name}?`}
+                    message="You must be settled up first. You can't open this group afterwards, unless a member adds you again. The bills you shared stay in it."
+                    confirmText="Leave group"
+                    successMessage="You left the group"
+                    mutation={removeMember}
+                    variables={me.id}
+                    onClose={close}
+                    onDone={() => navigate('/groups', { replace: true })}
+                />
+            )}
+            {dialog?.kind === 'remove' && (
+                <ConfirmationDialog
+                    title={`Remove ${personName(dialog.member.user)}?`}
+                    message="They must be settled up first. They can't open this group afterwards, unless a member adds them again. The bills they shared stay in it."
+                    confirmText="Remove"
+                    successMessage={`${personName(dialog.member.user)} was removed`}
+                    mutation={removeMember}
+                    variables={dialog.member.id}
+                    onClose={close}
+                />
+            )}
+            {dialog?.kind === 'makeAdmin' && (
+                <ConfirmationDialog
+                    title={`Make ${personName(dialog.member.user)} the admin?`}
+                    message="A group has one admin, so you become a normal member. Only the new admin can then rename or delete the group, or remove people."
+                    confirmText="Make admin"
+                    successMessage={`${personName(dialog.member.user)} is now the admin`}
+                    mutation={makeAdmin}
+                    variables={dialog.member.id}
+                    onClose={close}
                 />
             )}
             {dialog?.kind === 'member' && <AddMemberDialog groupId={group.id} onClose={close} />}
@@ -171,14 +214,13 @@ function Bills({ group, onAdd, onEdit, onDelete }: BillsProps) {
                 <>
                     <ul className={LIST}>
                         {items.map((bill) => {
-                            const payer = group.members.find((m) => m.id === bill.payerId);
                             const myShare = bill.splits.find((s) => s.memberId === me?.id)?.amountOwed ?? 0;
                             return (
                                 <li key={bill.id} className="flex min-h-16 items-center gap-3 py-2.5 pr-2 pl-4">
                                     <div className="min-w-0 flex-1">
                                         <p className="line-clamp-2 font-medium wrap-anywhere">{bill.description}</p>
                                         <p className="text-sm text-muted-foreground">
-                                            {payer?.userId === user.id ? 'You' : payer && personName(payer.user)} paid · {formatDay(bill.date)}
+                                            {bill.payer.userId === user.id ? 'You' : personName(bill.payer.user)} paid · {formatDay(bill.date)}
                                         </p>
                                     </div>
                                     <div className="max-w-3/5 shrink-0 text-right tabular-nums">
@@ -206,8 +248,16 @@ function Bills({ group, onAdd, onEdit, onDelete }: BillsProps) {
     );
 }
 
-function BalancesView({ group, onPay }: { group: Group; onPay: (payeeId: string, amount: number) => void }) {
+interface BalancesViewProps {
+    group: Group;
+    onPay: (payeeId: string, amount: number) => void;
+    onRemove: (member: Member) => void;
+    onMakeAdmin: (member: Member) => void;
+}
+
+function BalancesView({ group, onPay, onRemove, onMakeAdmin }: BalancesViewProps) {
     const user = useUser();
+    const canManage = useIsAdmin(group) && group.status === 'ACTIVE' && group.members.length > 1;
     const balances = useBalances(group.id);
     const pending = usePendingSettlements().data ?? [];
     const name = (person: Person) => (person.id === user.id ? 'You' : personName(person));
@@ -246,19 +296,31 @@ function BalancesView({ group, onPay }: { group: Group; onPay: (payeeId: string,
                     <section>
                         <SectionTitle>Members</SectionTitle>
                         <ul className={LIST}>
-                            {rows.map(({ memberId, user: person, amount }) => (
-                                <li key={memberId} className="flex min-h-16 items-center gap-3 px-4 py-2.5">
-                                    <PersonAvatar person={person} />
-                                    <div className="min-w-0 flex-1">
-                                        <p className="truncate font-medium">{name(person)}</p>
-                                        <p className="truncate text-sm text-muted-foreground">@{person.username}</p>
-                                    </div>
-                                    <p className="shrink-0 text-right text-sm text-muted-foreground">
-                                        {amount === 0 ? 'Settled' : amount > 0 ? 'Gets back' : person.id === user.id ? 'Owe' : 'Owes'}
-                                        {amount !== 0 && <span className="block text-base font-medium text-foreground tabular-nums">{formatMoney(Math.abs(amount), group.currency)}</span>}
-                                    </p>
-                                </li>
-                            ))}
+                            {rows.map(({ memberId, user: person, amount }) => {
+                                const member = group.members.find((m) => m.id === memberId);
+                                return (
+                                    <li key={memberId} className={cn('flex min-h-16 items-center gap-3 px-4 py-2.5', canManage && 'pr-2')}>
+                                        <PersonAvatar person={person} />
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate font-medium">{name(person)}</p>
+                                            <p className="truncate text-sm text-muted-foreground">{member?.role === 'ADMIN' && 'Admin · '}@{person.username}</p>
+                                        </div>
+                                        <p className="shrink-0 text-right text-sm text-muted-foreground">
+                                            {amount === 0 ? 'Settled' : amount > 0 ? 'Gets back' : person.id === user.id ? 'Owe' : 'Owes'}
+                                            {amount !== 0 && <span className="block text-base font-medium text-foreground tabular-nums">{formatMoney(Math.abs(amount), group.currency)}</span>}
+                                        </p>
+                                        {canManage && (member && person.id !== user.id ? (
+                                            <RowMenu
+                                                label={`Options for ${personName(person)}`}
+                                                actions={[
+                                                    { name: 'Make admin', icon: <ShieldCheck />, onSelect: () => onMakeAdmin(member) },
+                                                    { name: 'Remove', icon: <UserMinus />, onSelect: () => onRemove(member), destructive: true },
+                                                ]}
+                                            />
+                                        ) : <span className="w-11 shrink-0 pointer-fine:w-9" />)}
+                                    </li>
+                                );
+                            })}
                         </ul>
                     </section>
                 </div>

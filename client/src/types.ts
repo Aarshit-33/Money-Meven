@@ -72,6 +72,8 @@ export interface Bill {
     category: string | null;
     date: string;
     payerId: string;
+    /** Also here when this person has left the group since. */
+    payer: { userId: string; user: Omit<Person, 'id'> };
     createdById: string;
     splits: { memberId: string; amountOwed: string }[];
 }

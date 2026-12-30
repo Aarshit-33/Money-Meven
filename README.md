@@ -103,6 +103,8 @@ users ──< wallets ──< wallet_transactions >── shared_expenses or set
 | Only the person being paid can approve a settlement | Nobody can clear their own debt |
 | Deleting a wallet or group that has history only archives it | Past entries, reports and other people's records stay correct |
 | A group can't be archived while someone owes money, or a wallet while it holds any | Nobody can hide a debt, and no money disappears |
+| People leave a group only when they are settled up, and keep their place in old bills | Nobody walks away from a debt, and the history stays complete |
+| Money in a bill can't change after someone in it has left | They would get a new debt in a group they can't open |
 | Different currencies are never added together | ₹100 and $7 have no meaningful total |
 
 **Who pays whom:** the person who owes the most pays the person who is owed the most, until everyone is even. For `n` people this takes at most `n - 1` payments. It is not always the smallest possible number.
@@ -139,6 +141,8 @@ All paths start with `/api`. All endpoints except sign-up, login and health need
 | `PATCH /group-ledgers/:id`, `POST /group-ledgers/:id/reopen` | Rename, or reopen an archived group. Admin only |
 | `DELETE /group-ledgers/:id` | Delete, or archive if it has history. Admin only, and only when everyone is settled up |
 | `POST /group-ledgers/:id/members` | Add a member by email |
+| `DELETE /group-ledgers/:id/members/:memberId` | Leave, or remove someone as the admin. Only for people who are settled up |
+| `POST /group-ledgers/:id/members/:memberId/make-admin` | Hand the admin role over. Admin only |
 | `POST /shared-expenses`, `PATCH /shared-expenses/:id`, `DELETE /shared-expenses/:id` | Group bills. `walletId` pays from your own wallet, and `date` defaults to now |
 | `GET /shared-expenses?ledgerId=` | A group's bills. Options: `limit`, `offset` |
 | `POST /settlements`, `GET /settlements`, `PATCH /settlements/:id` | Record, list, approve or reject payments. The list accepts `ledgerId`, `status`, `limit` and `offset`. Payer and payee can each send their own `walletId`, and both balances change on approval |

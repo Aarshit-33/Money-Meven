@@ -50,6 +50,12 @@ function isEqualSplit(bill: Bill, group: Group): boolean {
     return shares.length === group.members.length && Math.max(...shares) - Math.min(...shares) <= 1;
 }
 
+/** Someone in this bill has left. They were settled up, so its money must stay as it is. */
+function isMoneyFixed(bill: Bill, group: Group): boolean {
+    const isGone = (memberId: string) => !group.members.some((m) => m.id === memberId);
+    return isGone(bill.payerId) || bill.splits.some((s) => Number(s.amountOwed) !== 0 && isGone(s.memberId));
+}
+
 interface BillDialogProps {
     group: Group;
     /** The bill to edit. Without it, a new one is added. */
@@ -63,6 +69,8 @@ export default function BillDialog({ group, bill, onClose }: BillDialogProps) {
     const { options: walletOptions } = useWalletOptions(group.currency);
     const nameOf = (member: Group['members'][number]) => (member.userId === user.id ? 'You' : personName(member.user));
 
+    const moneyFixed = !!bill && isMoneyFixed(bill, group);
+
     const [defaultValues] = useState<FormValues>(() => ({
         description: bill?.description ?? '',
         amount: bill ? Number(bill.amount).toFixed(2) : '',
@@ -70,16 +78,14 @@ export default function BillDialog({ group, bill, onClose }: BillDialogProps) {
         category: bill?.category ?? '',
         payerId: group.members.find((m) => m.id === bill?.payerId)?.userId ?? user.id,
         walletId: bill ? KEEP : '',
-        split: bill && !isEqualSplit(bill, group) ? 'CUSTOM' : 'EQUAL',
+        split: bill && !moneyFixed && !isEqualSplit(bill, group) ? 'CUSTOM' : 'EQUAL',
         shares: group.members.map((m) => bill?.splits.find((s) => s.memberId === m.id)?.amountOwed ?? '').map((s) => (Number(s) ? Number(s).toFixed(2) : '')),
     }));
     const { control, handleSubmit, formState } = useForm({ resolver: zodResolver(schema), defaultValues });
     const [payerId, split] = useWatch({ control, name: ['payerId', 'split'] });
 
-    const onSubmit = handleSubmit((values) => {
-        const amount = parseAmount(values.amount);
-        const input: BillInput = { description: values.description, category: values.category, payerId: values.payerId };
-        if (!bill || values.day !== defaultValues.day) input.date = fromDay(values.day);
+    const addMoney = (input: BillInput, values: FormValues, amount: number) => {
+        input.payerId = values.payerId;
         if (values.split === 'CUSTOM') {
             input.amount = amount;
             input.splits = group.members.map((m, i) => ({ userId: m.userId, amount: shareAmount(values.shares[i]) }));
@@ -90,6 +96,13 @@ export default function BillDialog({ group, bill, onClose }: BillDialogProps) {
         if (values.payerId === user.id && values.walletId !== KEEP && (values.walletId || bill)) {
             input.walletId = values.walletId || null;
         }
+    };
+
+    const onSubmit = handleSubmit((values) => {
+        const amount = parseAmount(values.amount);
+        const input: BillInput = { description: values.description, category: values.category };
+        if (!bill || values.day !== defaultValues.day) input.date = fromDay(values.day);
+        if (!moneyFixed) addMoney(input, values, amount);
         save.mutate(input, {
             onSuccess: () => {
                 toast.success(bill ? 'Bill updated' : 'Bill added');
@@ -112,10 +125,12 @@ export default function BillDialog({ group, bill, onClose }: BillDialogProps) {
             dirty={formState.isDirty}
         >
             <TextField control={control} name="description" label="What was it for?" placeholder="Dinner, hotel, taxi" autoComplete="off" autoFocus={!bill} />
-            <AmountField control={control} name="amount" label="Total amount" currency={group.currency} />
+            {moneyFixed ? (
+                <p className="text-sm text-muted-foreground">Someone in this bill has left the group, so the amount, the payer and the shares can't change. Add them to the group again to change those.</p>
+            ) : <AmountField control={control} name="amount" label="Total amount" currency={group.currency} />}
             <DateField control={control} name="day" label="Date" />
-            <SelectField control={control} name="payerId" label="Who paid?" options={group.members.map((m) => ({ value: m.userId, label: nameOf(m) }))} />
-            {payerId === user.id && (
+            {!moneyFixed && <SelectField control={control} name="payerId" label="Who paid?" options={group.members.map((m) => ({ value: m.userId, label: nameOf(m) }))} />}
+            {!moneyFixed && payerId === user.id && (
                 <SelectField
                     control={control}
                     name="walletId"
@@ -125,7 +140,7 @@ export default function BillDialog({ group, bill, onClose }: BillDialogProps) {
                 />
             )}
             <SelectField control={control} name="category" label="Category (optional)" placeholder="No category" options={categories.map((c) => ({ value: c, label: c }))} />
-            <FieldSet>
+            {!moneyFixed && <FieldSet>
                 <FieldLegend variant="label">How to split it</FieldLegend>
                 <SplitToggle control={control} />
                 {split === 'CUSTOM' && (
@@ -136,7 +151,7 @@ export default function BillDialog({ group, bill, onClose }: BillDialogProps) {
                         <LeftToSplit control={control} currency={group.currency} />
                     </>
                 )}
-            </FieldSet>
+            </FieldSet>}
         </FormDialog>
     );
 }

@@ -1,8 +1,8 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { LedgerMember, Prisma, SharedExpense } from '@prisma/client';
 import { fromCents, splitEqually, toCents } from '../common/money';
-import { lockOpenGroup } from '../group-ledgers/open-group';
+import { findMember, lockOpenGroup } from '../group-ledgers/open-group';
 import { balanceEffect, changeBalance, checkWalletOwner, lockWallets } from '../wallets/wallet-balance';
 import { CreateSharedExpenseDto, SharedExpenseQueryDto, SplitDto, UpdateSharedExpenseDto } from './dto/shared-expense.dto';
 
@@ -16,20 +16,14 @@ export class SharedExpensesService {
     constructor(private prisma: PrismaService) { }
 
     async create(userId: string, data: CreateSharedExpenseDto) {
-        const ledger = await this.prisma.groupLedger.findUnique({
-            where: { id: data.ledgerId },
-            include: { members: { orderBy: { joinedAt: 'asc' } } },
-        });
-        if (!ledger) throw new NotFoundException('Ledger not found');
-        if (!ledger.members.some((m) => m.userId === userId)) {
-            throw new ForbiddenException('You are not a member of this group');
-        }
-
-        const payer = this.findPayer(ledger.members, data.payerId ?? userId);
-
         // The bill, its shares and the wallet payment are saved together or not at all.
         return this.prisma.$transaction(async (tx) => {
-            await lockOpenGroup(tx, ledger.id);
+            await lockOpenGroup(tx, data.ledgerId, userId);
+            const ledger = await tx.groupLedger.findUniqueOrThrow({
+                where: { id: data.ledgerId },
+                include: { members: { where: { leftAt: null }, orderBy: { joinedAt: 'asc' } } },
+            });
+            const payer = this.findPayer(ledger.members, data.payerId ?? userId);
             const expense = await tx.sharedExpense.create({
                 data: {
                     ledgerId: data.ledgerId,
@@ -52,10 +46,7 @@ export class SharedExpensesService {
 
     async findAll(userId: string, { ledgerId, limit, offset }: SharedExpenseQueryDto) {
         // Verify membership
-        const membership = await this.prisma.ledgerMember.findUnique({
-            where: { ledgerId_userId: { ledgerId, userId } },
-        });
-        if (!membership) throw new ForbiddenException('Access denied');
+        if (!(await findMember(this.prisma, ledgerId, userId))) throw new ForbiddenException('Access denied');
 
         const where = { ledgerId, deletedAt: null };
         const [items, total] = await Promise.all([
@@ -75,7 +66,11 @@ export class SharedExpensesService {
     async update(userId: string, expenseId: string, data: UpdateSharedExpenseDto) {
         return this.prisma.$transaction(async (tx) => {
             const expense = await this.lockOwnExpense(tx, userId, expenseId, 'edit');
-            const members = expense.ledger.members;
+            const everyone = expense.ledger.members;
+            const members = everyone.filter((m) => !m.leftAt);
+            const oldPayer = everyone.find((m) => m.id === expense.payerId)!;
+            const newPayerId = data.payerId === oldPayer.userId ? undefined : data.payerId;
+            if (data.amount !== undefined || data.splits !== undefined || newPayerId !== undefined) this.checkNobodyLeft(expense);
 
             const update: Prisma.SharedExpenseUncheckedUpdateInput = {
                 description: data.description,
@@ -83,8 +78,8 @@ export class SharedExpensesService {
                 date: data.date,
                 amount: data.amount,
             };
-            if (data.payerId !== undefined) {
-                update.payerId = this.findPayer(members, data.payerId).id;
+            if (newPayerId !== undefined) {
+                update.payerId = this.findPayer(members, newPayerId).id;
             }
             if (data.amount !== undefined || data.splits !== undefined) {
                 update.splits = {
@@ -101,7 +96,7 @@ export class SharedExpensesService {
 
             const payment = await this.findWalletPayment(tx, expenseId);
             const oldWalletId = payment?.walletId ?? null;
-            const payer = members.find((m) => m.id === updated.payerId)!;
+            const payer = everyone.find((m) => m.id === updated.payerId)!;
             // If someone else is now the payer, the old wallet no longer applies.
             const keptWalletId = payer.userId === userId ? oldWalletId : null;
             const walletId = data.walletId === undefined ? keptWalletId : data.walletId;
@@ -125,7 +120,7 @@ export class SharedExpensesService {
 
     async delete(userId: string, expenseId: string) {
         return this.prisma.$transaction(async (tx) => {
-            await this.lockOwnExpense(tx, userId, expenseId, 'delete');
+            this.checkNobodyLeft(await this.lockOwnExpense(tx, userId, expenseId, 'delete'));
             await this.undoWalletPayment(tx, expenseId);
             return tx.sharedExpense.update({
                 where: { id: expenseId },
@@ -196,18 +191,24 @@ export class SharedExpensesService {
     /** Only the person who added an expense may change it. The row lock makes a second edit or delete wait. */
     private async lockOwnExpense(tx: Prisma.TransactionClient, userId: string, id: string, action: 'edit' | 'delete') {
         await tx.$queryRaw`SELECT "id" FROM "shared_expenses" WHERE "id" = ${id} FOR UPDATE`;
-        const expense = await tx.sharedExpense.findUnique({
-            where: { id },
-            include: { ledger: { include: { members: { orderBy: { joinedAt: 'asc' } } } } },
-        });
-        if (!expense || expense.deletedAt) throw new NotFoundException('Expense not found');
-        if (!expense.ledger.members.some((m) => m.userId === userId)) {
-            throw new ForbiddenException('You are not a member of this group');
-        }
-        if (expense.createdById !== userId) {
+        const found = await tx.sharedExpense.findUnique({ where: { id } });
+        if (!found || found.deletedAt) throw new NotFoundException('Expense not found');
+        if (found.createdById !== userId) {
             throw new ForbiddenException(`Only the person who added this expense can ${action} it`);
         }
-        await lockOpenGroup(tx, expense.ledgerId);
-        return expense;
+        await lockOpenGroup(tx, found.ledgerId, userId);
+        return tx.sharedExpense.findUniqueOrThrow({
+            where: { id },
+            include: { splits: true, ledger: { include: { members: { include: { user: { select: { name: true, username: true } } }, orderBy: { joinedAt: 'asc' } } } } },
+        });
+    }
+
+    /** People leave when they are settled up. Changing the money in their old bills would give them a new debt. */
+    private checkNobodyLeft(expense: Awaited<ReturnType<SharedExpensesService['lockOwnExpense']>>) {
+        const hasPart = new Set([expense.payerId, ...expense.splits.filter((s) => !s.amountOwed.isZero()).map((s) => s.memberId)]);
+        const gone = expense.ledger.members.find((m) => m.leftAt && hasPart.has(m.id));
+        if (gone) {
+            throw new ConflictException(`${gone.user.name || gone.user.username} left the group, so the money in this bill can't change. Add them to the group again first.`);
+        }
     }
 }

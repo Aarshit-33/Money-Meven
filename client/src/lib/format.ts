@@ -31,7 +31,7 @@ export function formatMonth(month: string, length: 'short' | 'full' = 'full'): s
     return new Intl.DateTimeFormat('en-IN', { month: 'short', year: length === 'full' ? 'numeric' : undefined }).format(new Date(year, number - 1));
 }
 
-export function personName(person: Person): string {
+export function personName(person: Omit<Person, 'id'>): string {
     return person.name?.trim() || person.username;
 }
 

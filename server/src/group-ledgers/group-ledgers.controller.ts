@@ -49,4 +49,17 @@ export class GroupLedgersController {
     ) {
         return this.groupLedgersService.addMember(req.user.userId, id, data.email);
     }
+
+    /** With your own member id, you leave the group. */
+    @Delete(':id/members/:memberId')
+    @HttpCode(204)
+    removeMember(@Request() req: ExpressRequest & { user: { userId: string } }, @Param('id') id: string, @Param('memberId') memberId: string) {
+        return this.groupLedgersService.removeMember(req.user.userId, id, memberId);
+    }
+
+    @Post(':id/members/:memberId/make-admin')
+    @HttpCode(204)
+    makeAdmin(@Request() req: ExpressRequest & { user: { userId: string } }, @Param('id') id: string, @Param('memberId') memberId: string) {
+        return this.groupLedgersService.makeAdmin(req.user.userId, id, memberId);
+    }
 }

@@ -2,7 +2,7 @@ import { Injectable, NotFoundException, ForbiddenException, BadRequestException,
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma, Settlement } from '@prisma/client';
 import { archivedWallet, balanceEffect, changeBalance, checkWalletOwner, lockWallets } from '../wallets/wallet-balance';
-import { lockOpenGroup } from '../group-ledgers/open-group';
+import { findMember, lockOpenGroup } from '../group-ledgers/open-group';
 import { suggestPayments } from './balances';
 import { loadBalances } from './load-balances';
 import { CreateSettlementDto, SettlementQueryDto, UpdateSettlementDto } from './dto/settlement.dto';
@@ -19,28 +19,20 @@ export class SettlementsService {
     constructor(private prisma: PrismaService) { }
 
     async create(userId: string, data: CreateSettlementDto) {
-        // 1. Verify Membership
-        const payer = await this.prisma.ledgerMember.findUnique({
-            where: { ledgerId_userId: { ledgerId: data.ledgerId, userId } },
-            include: { ledger: true }
-        });
-        if (!payer) throw new ForbiddenException('You are not a member of this group');
-
-        // 2. Verify Payee is in group
-        const payee = await this.prisma.ledgerMember.findUnique({
-            where: { id: data.payeeId }
-        });
-        if (!payee || payee.ledgerId !== data.ledgerId) {
-            throw new BadRequestException('Payee must be a member of this group');
-        }
-
-        if (payer.id === payee.id) {
-            throw new BadRequestException('Cannot settle with yourself');
-        }
-
-        // 3. Create Settlement
         return this.prisma.$transaction(async (tx) => {
-            await lockOpenGroup(tx, data.ledgerId);
+            // 1. Verify Membership
+            await lockOpenGroup(tx, data.ledgerId, userId);
+            const payer = await tx.ledgerMember.findUniqueOrThrow({
+                where: { ledgerId_userId: { ledgerId: data.ledgerId, userId } },
+                include: { ledger: true }
+            });
+
+            // 2. Verify Payee is in group
+            const payee = await tx.ledgerMember.findUnique({ where: { id: data.payeeId, ledgerId: data.ledgerId, leftAt: null } });
+            if (!payee) throw new BadRequestException('Payee must be a member of this group');
+            if (payer.id === payee.id) throw new BadRequestException('Cannot settle with yourself');
+
+            // 3. Create Settlement
             if (data.walletId !== undefined) {
                 // Locked, so the wallet can't be archived while a payment from it is being saved.
                 await lockWallets(tx, [data.walletId]);
@@ -64,10 +56,7 @@ export class SettlementsService {
     async findAll(userId: string, { ledgerId, status, limit, offset }: SettlementQueryDto) {
         if (ledgerId) {
             // Verify access
-            const member = await this.prisma.ledgerMember.findUnique({
-                where: { ledgerId_userId: { ledgerId, userId } }
-            });
-            if (!member) throw new ForbiddenException('Access denied');
+            if (!(await findMember(this.prisma, ledgerId, userId))) throw new ForbiddenException('Access denied');
         }
 
         const where: Prisma.SettlementWhereInput = ledgerId
@@ -158,14 +147,15 @@ export class SettlementsService {
 
         if (!ledger) throw new NotFoundException('Ledger not found');
 
-        const userMember = ledger.members.find(m => m.userId === userId);
-        if (!userMember) throw new ForbiddenException('Access denied');
+        const current = new Map(ledger.members.filter(m => !m.leftAt).map(m => [m.id, m]));
+        if (![...current.values()].some(m => m.userId === userId)) throw new ForbiddenException('Access denied');
 
         const balances = await loadBalances(this.prisma, ledgerId);
         const users = new Map(ledger.members.map(m => [m.id, m.user]));
 
         return {
-            balances: [...balances].map(([memberId, cents]) => ({
+            // People who left were settled up, so leaving them out hides no money.
+            balances: [...balances].filter(([memberId]) => current.has(memberId)).map(([memberId, cents]) => ({
                 memberId,
                 user: users.get(memberId),
                 amount: cents / 100
