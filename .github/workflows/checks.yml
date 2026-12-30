@@ -1,0 +1,78 @@
+name: Checks
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: only-for-this-check
+          POSTGRES_DB: money_maven_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:only-for-this-check@localhost:5432/money_maven_test
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run lint
+      - run: npx tsc --noEmit
+      - run: npm test
+      - run: npm run test:e2e
+
+  app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    env:
+      DB_PASSWORD: onlyforthischeck
+      JWT_SECRET: only-for-this-check-0123456789abcdef
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up --build --detach --wait
+      - name: Open the app and log in to the demo
+        run: |
+          app=http://localhost:8080
+          curl --fail --silent --retry 20 --retry-delay 2 --retry-all-errors $app/api/health
+          curl --fail --silent $app/groups | grep -q '<title>Money Maven</title>'
+          curl --fail --silent $app/api/auth/login -H 'Content-Type: application/json' \
+            -d '{"email":"rahul@example.com","password":"demo-money"}' | grep -q access_token
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' $app/assets/missing.js)" = 404
+      - name: No private files in the image
+        run: |
+          docker compose exec -T api sh -c 'ls -a' | tee files.txt
+          ! grep -E '^(\.env|test|postgres|.*\.txt)$' files.txt
+      - if: failure()
+        run: docker compose logs

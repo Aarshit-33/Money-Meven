@@ -1,10 +1,20 @@
 # Money Maven
 
+[![Checks](https://github.com/Aarshit-33/Money-Meven/actions/workflows/checks.yml/badge.svg)](https://github.com/Aarshit-33/Money-Meven/actions/workflows/checks.yml)
+
 Track personal wallets and split shared bills with friends, flatmates or a travel group.
 
 **Live demo:** https://money-meven.vercel.app/demo (no sign-up, the login is already filled in)
 
-**Stack:** React 19, TypeScript, Vite, Tailwind CSS 4, shadcn/ui, TanStack Query, React Hook Form, Zod · NestJS 11, Prisma, PostgreSQL 16 · Jest, Supertest
+![Home screen with the total balance, a payment waiting for approval and recent transactions](docs/home.png)
+
+<p>
+  <img src="docs/group.png" width="32%" alt="A trip shared by four friends, showing who owes whom">
+  <img src="docs/reports.png" width="32%" alt="Income and spending for each month">
+  <img src="docs/demo.png" width="32%" alt="Demo login with four people to choose from">
+</p>
+
+**Stack:** React 19, TypeScript, Vite, Tailwind CSS 4, shadcn/ui, TanStack Query, React Hook Form, Zod · NestJS 11, Prisma, PostgreSQL 16 · Jest, Supertest, GitHub Actions, Docker
 
 ## What it does
 
@@ -25,7 +35,22 @@ npm run dev                           # database tables, API and app
 
 Open http://localhost:5173. The API runs on http://localhost:3000/api.
 
-**No PostgreSQL yet?** Set `DB_PASSWORD` and start one with Docker: `docker compose up -d`. Use port 5432 in `server/.env`. On Windows, `npm run dev` can also start a portable copy placed in `server/postgres` (programs in `pgsql`, data in `data`).
+**No PostgreSQL yet?** Docker can run just the database: create the `.env` file described below, then `docker compose up -d postgres`. Use port 5432 in `server/.env`. On Windows, `npm run dev` can also start a portable copy placed in `server/postgres` (programs in `pgsql`, data in `data`).
+
+### With Docker only
+
+Create a file named `.env` next to `docker-compose.yml`:
+
+```bash
+DB_PASSWORD=lettersAndNumbersOnly
+JWT_SECRET=a-random-text-of-at-least-32-characters
+```
+
+```bash
+docker compose up --build
+```
+
+Open http://localhost:8080. This starts the database, brings its tables up to date, and runs the API and the app.
 
 ## Demo accounts
 
@@ -53,6 +78,8 @@ npm test
 ```
 
 The end-to-end tests run the real API against a real PostgreSQL database. Set `TEST_DATABASE_URL` to a separate database whose name ends in `_test`.
+
+GitHub runs all tests, lint and both builds on every push. It also starts the Docker setup and logs in to it.
 
 ## How it is built
 
