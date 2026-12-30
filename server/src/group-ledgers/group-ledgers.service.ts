@@ -5,6 +5,7 @@ import { CreateGroupLedgerDto } from './dto/group-ledger.dto';
 import { UsersService } from '../users/users.service';
 import { loadBalances } from '../settlements/load-balances';
 import { lockOpenGroup } from './open-group';
+import { isDemoUser } from '../demo/demo-accounts';
 
 @Injectable()
 export class GroupLedgersService {
@@ -26,7 +27,9 @@ export class GroupLedgersService {
 
         // 2. Find User to Add
         const userToAdd = await this.usersService.findByEmail(email);
-        if (!userToAdd) {
+        // Demo and real accounts never share a group. This is the only way into a group, so bills and payments
+        // can't cross over either. The answer is the same as for an unknown email, so visitors can't look up who has an account.
+        if (!userToAdd || isDemoUser(requesterId) !== isDemoUser(userToAdd.id)) {
             throw new NotFoundException('User with this email not found');
         }
 

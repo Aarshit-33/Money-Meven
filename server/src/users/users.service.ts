@@ -4,6 +4,7 @@ import { CreateUserDto } from './dto/create-user.dto';
 import { ChangePasswordDto, UpdateProfileDto } from './dto/update-user.dto';
 import * as bcrypt from 'bcrypt';
 import { User } from '@prisma/client';
+import { DEMO_USERS, isDemoEmail, rejectDemoAccount } from '../demo/demo-accounts';
 
 /** A user without the password hash. The only shape that may be sent to a client. */
 export type SafeUser = Omit<User, 'passwordHash'>;
@@ -19,14 +20,15 @@ export class UsersService {
 
     async create(data: CreateUserDto): Promise<SafeUser> {
         const existing = await this.findByEmail(data.email);
-        if (existing) {
+        // The demo accounts are created at the first demo login. Until then, nobody may take their place.
+        if (existing || isDemoEmail(data.email)) {
             throw new ConflictException('User already exists');
         }
 
         const existingUsername = await this.prisma.user.findUnique({
             where: { username: data.username },
         });
-        if (existingUsername) {
+        if (existingUsername || DEMO_USERS.some((user) => user.username === data.username)) {
             throw new ConflictException('Username already taken');
         }
 
@@ -49,11 +51,13 @@ export class UsersService {
     }
 
     async updateProfile(userId: string, data: UpdateProfileDto): Promise<SafeUser> {
+        rejectDemoAccount(userId);
         await this.findById(userId);
         return withoutPassword(await this.prisma.user.update({ where: { id: userId }, data: { name: data.name } }));
     }
 
     async changePassword(userId: string, data: ChangePasswordDto): Promise<void> {
+        rejectDemoAccount(userId);
         const user = await this.findById(userId);
         // 400 and not 401: the user is logged in, only the typed password is wrong.
         if (!(await bcrypt.compare(data.currentPassword, user.passwordHash))) {

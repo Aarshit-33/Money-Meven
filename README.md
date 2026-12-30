@@ -21,9 +21,28 @@ cp server/.env.example server/.env    # then fill in the values
 npm run dev                           # database tables, API and app
 ```
 
-Open http://localhost:5173. The API runs on http://localhost:3000.
+Open http://localhost:5173. The API runs on http://localhost:3000/api.
 
 **No PostgreSQL yet?** Set `DB_PASSWORD` and start one with Docker: `docker compose up -d`. Use port 5432 in `server/.env`. On Windows, `npm run dev` can also start a portable copy placed in `server/postgres` (programs in `pgsql`, data in `data`).
+
+## Demo accounts
+
+**Try the demo** on the login screen opens http://localhost:5173/demo: four friends with the form already filled in. They share a flat and a trip, and some payments between them still wait for an answer.
+
+- The first demo login creates the four accounts. The first one after an hour renews their sample data.
+- Demo and real accounts can never share a group, so no bill or payment can cross over. The renewal never touches a real account.
+
+The rules are in `server/src/demo`.
+
+### Put it online
+
+The app and the API run as one Vercel project (`vercel.json`), with a Neon PostgreSQL database. Set these for the project:
+
+| Setting | Value |
+|---|---|
+| `DATABASE_URL` | Neon's direct (not pooled) address, because the build also runs the migrations |
+| `JWT_SECRET` | A new random text of at least 32 characters |
+| Function region | Singapore, the same as the database |
 
 ## Tests
 
@@ -74,7 +93,7 @@ Built for phones first: the menu and the add button are at the bottom, forms sli
 
 ## API
 
-All endpoints except sign-up, login and health need an `Authorization: Bearer <token>` header.
+All paths start with `/api`. All endpoints except sign-up, login and health need an `Authorization: Bearer <token>` header.
 
 | Method and path | Purpose |
 |---|---|

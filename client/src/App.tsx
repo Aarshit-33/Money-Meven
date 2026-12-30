@@ -7,6 +7,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { lazyPage } from '@/lib/lazy-page';
 import { queryClient } from '@/lib/query-client';
+import DemoPage from '@/pages/auth/DemoPage';
 import LoginPage from '@/pages/auth/LoginPage';
 import SignupPage from '@/pages/auth/SignupPage';
 import DashboardPage from '@/pages/dashboard/DashboardPage';
@@ -45,6 +46,7 @@ export default function App() {
                         <Routes>
                             <Route element={<GuestRoute />}>
                                 <Route path="/login" element={<LoginPage />} />
+                                <Route path="/demo" element={<DemoPage />} />
                                 <Route path="/signup" element={<SignupPage />} />
                             </Route>
                             <Route element={<ProtectedRoute />}>

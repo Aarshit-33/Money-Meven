@@ -94,7 +94,7 @@ export class SettlementsService {
     async updateStatus(userId: string, id: string, { status, walletId }: UpdateSettlementDto) {
         const settlement = await this.prisma.settlement.findUnique({
             where: { id },
-            include: { payee: true, ledger: true }
+            include: { payer: { include: { user: true } }, payee: { include: { user: true } }, ledger: true }
         });
 
         if (!settlement) throw new NotFoundException('Settlement not found');
@@ -121,7 +121,10 @@ export class SettlementsService {
 
             const answered = await tx.settlement.findUniqueOrThrow({ where: { id } });
             if (status === 'APPROVED') {
-                await this.moveMoney(tx, answered, walletId);
+                await this.moveMoney(tx, answered, {
+                    payer: settlement.payer.user.name || settlement.payer.user.username,
+                    payee: settlement.payee.user.name || settlement.payee.user.username
+                }, walletId);
             }
             return withoutWallet(answered);
         });
@@ -131,10 +134,10 @@ export class SettlementsService {
      * Takes the money out of the payer's wallet and puts it into the payee's.
      * Each side is optional. They are transfers, so reports don't count them as spending or income.
      */
-    private async moveMoney(tx: Prisma.TransactionClient, settlement: Settlement, payeeWalletId?: string) {
+    private async moveMoney(tx: Prisma.TransactionClient, settlement: Settlement, names: { payer: string; payee: string }, payeeWalletId?: string) {
         const sides = [
-            { walletId: settlement.payerWalletId, type: 'TRANSFER_OUT' as const, description: 'Settlement paid' },
-            { walletId: payeeWalletId, type: 'TRANSFER_IN' as const, description: 'Settlement received' }
+            { walletId: settlement.payerWalletId, type: 'TRANSFER_OUT' as const, description: `Paid ${names.payee}` },
+            { walletId: payeeWalletId, type: 'TRANSFER_IN' as const, description: `Received from ${names.payer}` }
         ].flatMap(({ walletId, ...side }) => (walletId ? [{ walletId, ...side }] : []));
 
         await lockWallets(tx, sides.map(side => side.walletId));
