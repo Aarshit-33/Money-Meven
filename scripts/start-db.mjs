@@ -45,5 +45,5 @@ if (await isRunning(hostname, port)) {
   if (status !== 0) stop('The database did not start. See server/postgres/logfile for the reason.');
   console.log('Database started.');
 } else {
-  stop(`No database is running on ${hostname}:${port}. Start one first, for example with: docker compose up -d`);
+  stop(`No database is running on ${hostname}:${port}. Start one first, for example with: docker compose up -d postgres`);
 }
